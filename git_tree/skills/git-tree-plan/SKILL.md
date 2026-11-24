@@ -38,8 +38,10 @@ Once the plan is approved:
    `git-tree-doctor` skill rather than working around it.
 
 2. Confirm the branch name with the user if it is not already clear, and the parent branch
-   to fork from (usually `main`). Create the worktree with the explicit-parent form, so it
-   runs from any cwd:
+   to fork from (usually `main`). If the parent tracks a remote branch, fetch and compare it
+   with its upstream (`git rev-list --count HEAD..@{u}` in the parent's worktree); if it is
+   behind, ask the user before fast-forwarding it (`git merge --ff-only @{u}`). Create the
+   worktree with the explicit-parent form, so it runs from any cwd:
 
    ```sh
    git tree branch <path> <name> --parent <parent>
