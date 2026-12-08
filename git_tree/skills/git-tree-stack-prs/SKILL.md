@@ -1,9 +1,13 @@
 ---
 name: git-tree-stack-prs
-description: Turn an existing chain of git-tree branches into a linked stack of draft pull requests on GitHub, using `gh stack link` without adopting gh-stack's local tracking. Use when asked to open stacked PRs for a git-tree stack, to wire a freshly split branch chain up on GitHub, or to add pull requests for branches git-tree already manages.
+description: Turn an existing chain of git-tree branches into a GitHub native stack of draft pull requests, linked with `gh stack link` without adopting gh-stack's local tracking. A PR whose base is merely another PR's branch is not a stack. Use when asked to stack PRs, open stacked PRs or a stack for a git-tree stack, to wire a freshly split branch chain up on GitHub, or to add pull requests for branches git-tree already manages.
 ---
 
 # Open a stack of PRs for a git-tree branch chain
+
+"Stack PRs", "stacked PRs", and "open a stack" all mean GitHub's native stacked pull requests,
+linked with `gh stack link` (step 5). Setting each PR's base to its parent branch is necessary but
+does not make a stack.
 
 git-tree owns the branches; this only wires them up on GitHub. Every step is ordered to keep that
 true, so that `gh` never creates a branch, never pushes one, and never writes local tracking state.
@@ -69,8 +73,11 @@ entirely on the repo's workflow triggers.
 ## 5. Link the stack, by number
 
 ```sh
-gh stack link <n1> <n2> <n3>
+gh stack link --base <bottom-parent> <n1> <n2> <n3>
 ```
+
+`--base` is the bottom PR's base, its git-tree parent. Without it, `gh stack link` re-bases the
+bottom PR onto the repository's default branch.
 
 Pass **PR numbers, never branch names**. Numeric arguments resolving to existing PRs make this a
 pure association write: no push, no PR creation, no change to the titles and bodies just agreed.
