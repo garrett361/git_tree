@@ -111,7 +111,7 @@ Context rather than steps, for work continuing in the same session:
 - `git tree propagate <branch>` followed by a force-push of every branch does **not** break the
   stack. Its number, size, positions, and bases all survive a full rewrite, so nothing needs
   re-linking.
-- `gh stack link <stack-number> <branch>` appends to an existing stack. A numeric first argument
+- `gh stack link <stack-number> <n>` appends PR `<n>` to an existing stack. A numeric first argument
   matching a stack is read as that stack, so its current members need not be re-listed.
 - Once a PR merges, re-homing the remaining branches is the `git-tree-land` skill's job.
 - GitHub's limits: same-repo branches only, linear history between layers (git-tree's cascade
