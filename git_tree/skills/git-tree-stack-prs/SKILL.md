@@ -113,6 +113,7 @@ Context rather than steps, for work continuing in the same session:
   re-linking.
 - `gh stack link <stack-number> <n>` appends PR `<n>` to an existing stack. A numeric first argument
   matching a stack is read as that stack, so its current members need not be re-listed.
+- There is no per-PR unlink. To drop one PR from a stack, run `gh stack unstack <stack-number>` and re-`link` the remaining PRs by number; the re-link gets a new stack number. Given a number, `unstack` only removes the association on GitHub (no PR, branch, or local state changes), which makes it the one `gh stack` subcommand besides `link` this procedure uses.
 - Once a PR merges, re-homing the remaining branches is the `git-tree-land` skill's job.
 - GitHub's limits: same-repo branches only, linear history between layers (git-tree's cascade
   guarantees that), and 100 PRs per stack.
