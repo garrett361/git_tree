@@ -266,6 +266,12 @@ class TestManpage:
         assert "AGENTS.md" in out
 
 
+def _subparsers() -> dict[str, argparse.ArgumentParser]:
+    parser = _build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    return dict(sub.choices)
+
+
 class TestCompletionGeneration:
     """Completions are generated from the parser (single source of truth), so they can't drift out
     of sync the way the old hand-written strings could. These assert the generated scripts complete
@@ -274,11 +280,6 @@ class TestCompletionGeneration:
     # Options every subparser inherits (the `common` parent + argparse's -h) plus the top-level
     # --all: the completions intentionally never list them per subcommand.
     _UNIVERSAL = {"-h", "--help", "--json", "--no-input", "--all"}
-
-    def _subcommands(self):
-        parser = _build_parser()
-        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-        return sub.choices
 
     @staticmethod
     def _arm(script: str, name: str) -> str | None:
@@ -289,7 +290,7 @@ class TestCompletionGeneration:
     def test_nonuniversal_flags_appear_in_each_arm(self) -> None:
         for shell in ("zsh", "bash"):
             script = _render_completions(_build_parser(), shell)
-            for name, subparser in self._subcommands().items():
+            for name, subparser in _subparsers().items():
                 flags = [
                     opt
                     for action in subparser._actions
@@ -342,7 +343,7 @@ class TestCompletionGeneration:
             assert "\n        log)\n" not in _render_completions(_build_parser(), shell)
 
     def test_arms_reference_only_real_subcommands(self) -> None:
-        names = set(self._subcommands())
+        names = set(_subparsers())
         for shell in ("zsh", "bash"):
             script = _render_completions(_build_parser(), shell)
             for arm in re.findall(r"^        ([a-z-]+)\)$", script, re.M):
@@ -371,3 +372,60 @@ class TestDryRun:
         assert wt_b.exists()  # worktree untouched
         assert repo.git("config", "branch.b.tree-parent-branch") == "main"  # config intact
         assert "b" in capsys.readouterr().out  # preview shown
+
+
+def _required_positionals(subparser: argparse.ArgumentParser) -> list[str]:
+    values: list[str] = []
+    for action in subparser._actions:
+        if action.option_strings or action.nargs in ("?", "*"):
+            continue
+        values.append(next(iter(action.choices)) if action.choices else action.dest)
+    return values
+
+
+class TestUniformYesFlag:
+    _CONFIRMING = {"propagate", "rebase", "push", "remove", "rebuild", "detach", "split"}
+
+    @pytest.mark.parametrize("subcmd", [name for name in _subparsers() if name != "log"])
+    @pytest.mark.parametrize("flag", ["-y", "--yes"])
+    def test_every_subcommand_except_log_parses_yes_flag(self, subcmd: str, flag: str) -> None:
+        parser = _build_parser()
+        pos = _required_positionals(_subparsers()[subcmd])
+
+        args, unknown = parser.parse_known_args([subcmd, *pos, flag])
+        assert unknown == []
+        assert args.command == subcmd
+        assert args.yes is True
+
+        without, unknown_without = parser.parse_known_args([subcmd, *pos])
+        assert unknown_without == []
+        assert without.yes is False
+
+    def test_help_distinguishes_confirming_and_noop_commands(self) -> None:
+        for name, subparser in _subparsers().items():
+            help_text = subparser.format_help().lower()
+            if name == "log":
+                assert "-y, --yes" not in help_text
+            elif name in self._CONFIRMING:
+                assert "-y, --yes" in help_text
+                assert "confirm" in help_text
+                assert "no-op" not in help_text
+            else:
+                assert "-y, --yes" in help_text
+                assert "no-op" in help_text
+
+    def test_non_confirming_command_with_yes_matches_without(
+        self, repo: RepoHelper, tmp_path
+    ) -> None:
+        main_tip = repo.head
+        wt_plain = tmp_path / "wt-plain"
+        wt_yes = tmp_path / "wt-yes"
+
+        main(["branch", str(wt_plain), "feat-plain", "--parent", "main", "--no-input"])
+        main(["branch", str(wt_yes), "feat-yes", "--parent", "main", "--no-input", "-y"])
+
+        for branch, wt in (("feat-plain", wt_plain), ("feat-yes", wt_yes)):
+            assert wt.is_dir()
+            assert repo.git("rev-parse", branch) == main_tip
+            assert repo.git("config", f"branch.{branch}.tree-parent-branch") == "main"
+            assert repo.git("config", f"branch.{branch}.tree-fork-commit") == main_tip

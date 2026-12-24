@@ -53,9 +53,12 @@ FOR AGENTS:
                      branch also has rebase_in_progress). Mutations return a bare {ok:true}
                      — re-query for post-op state (exceptions: push's `skipped`, and
                      `skills` whose listing is a query and carries per-destination state).
-  -y, --yes          skip confirmation on propagate/rebase/push/remove/rebuild/detach;
-                     under --json a needed confirm returns kind=confirmation_required
-                     (re-run with -y; never auto-confirmed)
+  -y, --yes          every subcommand except `log` (which forwards its arguments to
+                     `git log`) accepts -y/--yes; skips confirmation on
+                     propagate/rebase/push/remove/rebuild/detach and split --child,
+                     no effect on other subcommands; under --json a needed confirm
+                     returns kind=confirmation_required (re-run with -y; never
+                     auto-confirmed)
   resume a conflict  resolve the files, `git add`, then re-run `git tree propagate <branch>`
                      (the branch you were operating on); it finishes the interrupted rebase
                      (editor disabled) and continues the cascade — no `git rebase --continue`
@@ -189,6 +192,20 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         "directories",
     )
+
+    # Every subcommand except `log` (which forwards its arguments straight to `git log`) accepts
+    # -y/--yes so agents and scripts can share one argv shape across commands. Confirming commands
+    # keep their own definition and help; everywhere else it is a documented no-op.
+    for name, p in sub.choices.items():
+        if name == "log":
+            continue
+        if not any("-y" in a.option_strings or "--yes" in a.option_strings for a in p._actions):
+            p.add_argument(
+                "-y",
+                "--yes",
+                action="store_true",
+                help="No-op (this command never prompts for confirmation)",
+            )
     return parser
 
 

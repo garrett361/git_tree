@@ -112,6 +112,32 @@ class TestLog:
             main(["log", "--no-color"])
         assert exc.value.code == 0
 
+    def test_forwards_yes_like_option_values_to_git(self, repo: RepoHelper, capture) -> None:
+        """git tree log must not consume -y/--yes when they are values for git log flags."""
+        repo.branch("b", parent="main")
+        repo.checkout("b")
+        repo.commit("pickaxe.txt", "contains -y token\n", "commit with -y in content")
+        repo.commit("msg.txt", "plain\n", "commit with --yes in subject")
+        repo.checkout("main")
+        repo.commit("other.txt", "other\n", "unrelated commit on main")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["log", "--no-color", "-S", "-y"])
+        assert exc.value.code == 0
+        assert "commit with -y in content" in capture["stdout"]
+        assert "commit with --yes in subject" not in capture["stdout"]
+
+        with pytest.raises(SystemExit) as exc:
+            main(["log", "--no-color", "--grep", "--yes"])
+        assert exc.value.code == 0
+        assert "commit with --yes in subject" in capture["stdout"]
+        assert "commit with -y in content" not in capture["stdout"]
+
+        with pytest.raises(SystemExit) as exc:
+            main(["log", "--no-color", "--grep", "--yes", "-1"])
+        assert exc.value.code == 0
+        assert "commit with --yes in subject" in capture["stdout"]
+
     def test_root_commit_boundary(self, repo: RepoHelper, capture) -> None:
         repo.branch("b", parent="main")
         repo.checkout("b")
