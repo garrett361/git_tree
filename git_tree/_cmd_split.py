@@ -107,7 +107,7 @@ def _split_child(
         _require_input(args, "new branch name", "--name")
         new_name = _prompt("New child branch name: ")
     if not new_name:
-        raise SystemExit(1)
+        raise TreeError("No branch name given.", code=4)
 
     # The rewind resets the worktree, so refuse tracked changes (untracked survive it).
     st = _worktree_status(top)
@@ -264,7 +264,7 @@ def cmd_split(args: argparse.Namespace) -> None:
         _require_input(args, "new branch name", "--name")
         parent_name = _prompt("New parent branch name: ")
     if not parent_name:
-        raise SystemExit(1)
+        raise TreeError("No branch name given.", code=4)
 
     # Create the branch before prompting for a worktree, so a bad name (already taken or
     # invalid) fails fast with git's own message instead of a traceback from a bare git().

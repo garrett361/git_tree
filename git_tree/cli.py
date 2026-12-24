@@ -113,8 +113,7 @@ def _error_envelope(args: argparse.Namespace, err: TreeError) -> dict:
 
 
 def _render_error(args: argparse.Namespace, err: TreeError, out) -> NoReturn:
-    # The human message is already on stderr (TreeError.__init__). In agent mode, also write
-    # the structured envelope to the real stdout so the agent gets exactly one JSON object.
+    print(err.message, file=sys.stderr)
     if args.json:
         print(json.dumps(_error_envelope(args, err), indent=2), file=out)
     raise SystemExit(err.code)
@@ -255,6 +254,8 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
             ),
             real_stdout,
         )
+    except OSError as e:
+        _render_error(args, TreeError(str(e)), real_stdout)
     except TreeError as e:
         _render_error(args, e, real_stdout)
 

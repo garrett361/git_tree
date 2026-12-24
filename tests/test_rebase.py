@@ -5,7 +5,7 @@ import pytest
 from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_push import cmd_push
 from git_tree._cmd_rebase import cmd_rebase
-from git_tree._errors import TreeError
+from git_tree._errors import ConflictError, TreeError
 from git_tree._git import _has_active_rebase
 from git_tree._graph import _root_remote, discover
 
@@ -146,7 +146,7 @@ class TestRebase:
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_rebase(_ns(target="main"))
 
     def test_rebase_works_in_main_worktree(self, repo: RepoHelper, monkeypatch) -> None:
@@ -243,7 +243,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt1)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(ConflictError) as exc:
             cmd_rebase(_ns(target="main", no_descendants=True))
 
         assert exc.value.remedy == ["git", "tree", "propagate", "dev1", "--no-descendants"]
@@ -277,9 +277,7 @@ class TestRebase:
         assert "first on feature" in log
         assert "second on feature" in log
 
-    def test_invalid_targets_raise_before_side_effects(
-        self, repo: RepoHelper, monkeypatch, capsys
-    ) -> None:
+    def test_invalid_targets_raise_before_side_effects(self, repo: RepoHelper, monkeypatch) -> None:
         # main <- a <- b. Each invalid target (own descendant, nonexistent, self) must be
         # rejected before the confirm prompt and before any rebase: a's tip and tree-parent
         # stay put after each attempt.
@@ -298,9 +296,9 @@ class TestRebase:
         assert discover().parent_of["a"] == "main"
 
         # A typo'd / nonexistent target is rejected with a clear message.
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(_ns(target="no-such-branch"))
-        assert "is not a local branch" in capsys.readouterr().err
+        assert "is not a local branch" in exc.value.message
         assert repo.git("rev-parse", "a") == tip_before
         assert discover().parent_of["a"] == "main"
 
@@ -313,9 +311,9 @@ class TestRebase:
         # A bare commit (or tag) is rejected: tree-parents must be local branches, else the
         # written edge would orphan `a` on the next discover().
         commit_sha = repo.git("rev-parse", "main")
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(_ns(target=commit_sha))
-        assert "is not a local branch" in capsys.readouterr().err
+        assert "is not a local branch" in exc.value.message
         assert discover().parent_of["a"] == "main"
 
     def test_rebase_out_of_tree_carries_remote_and_push_resolves(
@@ -474,7 +472,7 @@ class TestNamedBranch:
         repo.git("commit", "-m", "B edits shared", cwd=wt_B)
 
         monkeypatch.chdir(wt_B)
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_rebase(_ns(target="T", yes=True))
         assert _has_active_rebase(wt_B)
 
@@ -482,7 +480,7 @@ class TestNamedBranch:
         repo.git("add", "shared.txt", cwd=wt_B)
 
         monkeypatch.chdir(repo.work)
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(_ns(target="main", branch="B", yes=True))
 
         assert exc.value.code == 4
@@ -509,7 +507,7 @@ class TestNamedBranch:
         repo.git("rebase", "U", cwd=wt_B, check=False)  # hand-started, conflicts
         assert _has_active_rebase(wt_B)
 
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(_ns(target="main", branch="B", yes=True))
 
         assert exc.value.code == 4
@@ -517,14 +515,14 @@ class TestNamedBranch:
         assert "propagate" not in exc.value.message
 
     def test_nonexistent_branch_is_named_as_such(self, repo: RepoHelper) -> None:
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(_ns(target="main", branch="nope", yes=True))
         assert exc.value.code == 4
         assert "No such branch" in exc.value.message
 
     def test_branch_outside_the_tree_exits_5(self, repo: RepoHelper) -> None:
         repo.git("branch", "loose", "main")  # a real branch, but no tree-parent
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(_ns(target="main", branch="loose", yes=True))
         assert exc.value.code == 5
 
@@ -641,7 +639,7 @@ class TestRebaseResumeViaPropagate:
         c_before = repo.git("rev-parse", "C")
 
         monkeypatch.chdir(wt_B)
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(ConflictError) as exc:
             cmd_rebase(_ns(target="T", yes=True))
         assert _has_active_rebase(wt_B)
         assert exc.value.remedy == ["git", "tree", "propagate", "B"]
@@ -683,7 +681,7 @@ class TestRebaseResumeViaPropagate:
         repo.git("commit", "-m", "D edits shared", cwd=wt_D)
 
         monkeypatch.chdir(wt_B)
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(ConflictError) as exc:
             cmd_rebase(_ns(target="T", yes=True))
         assert not _has_active_rebase(wt_B)  # B finished
         assert _has_active_rebase(wt_D)  # D is the stuck one

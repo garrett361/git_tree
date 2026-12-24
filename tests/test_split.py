@@ -78,7 +78,7 @@ class TestSplit:
         repo.checkout("feature")
         repo.commit("f1.txt", "f1", "only commit")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(TreeError):
             cmd_split(cli_args(command="split"))
 
     def test_creates_worktree_when_path_given(
@@ -463,4 +463,17 @@ class TestSplitChild:
         with pytest.raises(TreeError):
             cmd_split(_ns(child=True, after="main", name="later", no_worktree=True))
         assert repo.git("rev-parse", "--verify", "refs/heads/later", check=False) == ""
+        assert repo.git("rev-parse", "feature") == c3
+
+    @pytest.mark.parametrize("child", [False, True])
+    def test_empty_prompted_name_raises_tree_error(
+        self, repo: RepoHelper, monkeypatch, no_fzf, child: bool
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        monkeypatch.setattr("builtins.input", lambda _: "")
+        with pytest.raises(TreeError) as exc:
+            cmd_split(_ns(child=child, after=c1, no_worktree=True))
+        assert exc.value.code == 4
+        assert exc.value.kind is None
+        assert exc.value.message == "No branch name given."
         assert repo.git("rev-parse", "feature") == c3

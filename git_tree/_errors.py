@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -25,17 +24,8 @@ class ErrorKind(StrEnum):
     STALE_FORK = "stale_fork"
 
 
-class TreeError(SystemExit):
-    """Raised by helpers to exit with a user-facing message.
-
-    `code` is the process exit status, letting an agent branch on failure class:
-    1 generic, 3 resumable conflict, 4 precondition/state, 5 not-a-tree-branch.
-
-    The message is printed to stderr as a human diagnostic (both modes). In `--json`
-    mode `main()` also renders these fields into an error envelope on stdout: `kind` is a
-    stable machine tag (defaults to a code-derived value), `branches` names the offending
-    branches, and `remedy` is an argv list the agent can run directly.
-    """
+class TreeError(Exception):
+    """User-facing error data rendered once at the CLI boundary."""
 
     def __init__(
         self,
@@ -46,12 +36,12 @@ class TreeError(SystemExit):
         branches: list[str] | None = None,
         remedy: list[str] | None = None,
     ):
-        print(msg, file=sys.stderr)
+        super().__init__(msg)
         self.message = msg
+        self.code = code
         self.kind = kind
         self.branches = branches
         self.remedy = remedy
-        super().__init__(code)
 
 
 class ConflictError(TreeError):

@@ -9,7 +9,7 @@ import pytest
 
 from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
-from git_tree._errors import TreeError
+from git_tree._errors import ConflictError, TreeError
 from git_tree._git import _has_active_rebase
 from git_tree._graph import discover
 
@@ -87,9 +87,7 @@ class TestPropagate:
         out = capsys.readouterr().out
         assert "No descendants" in out
 
-    def test_conflict_stops_and_exits(
-        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
-    ) -> None:
+    def test_conflict_stops_and_exits(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.commit("shared.txt", "original", "base")
         repo.branch("b", parent="main")
         wt_b = repo.worktree("b", str(tmp_path / "wt-b"))
@@ -102,14 +100,13 @@ class TestPropagate:
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError) as exc:
             cmd_propagate(_ns())
 
-        err = capsys.readouterr().err
-        assert "CONFLICT" in err
+        assert "CONFLICT" in exc.value.message
         # The message must point the user at the single-command resume, not leave them
         # stranded to run raw git plus a follow-up propagate.
-        assert "git tree propagate" in err
+        assert "git tree propagate" in exc.value.message
 
     def test_grandchild_no_unique_commits_cascades(
         self, repo: RepoHelper, monkeypatch, tmp_path
@@ -270,7 +267,7 @@ class TestPropagateRerere:
         # No rerere recording — propagate should still stop
         monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns())
 
         assert repo.git("rev-parse", "b") == b_original
@@ -330,7 +327,7 @@ class TestPropagateRerere:
         # Even though rerere is enabled, --no-auto-rerere skips the loop
         monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(no_auto_rerere=True))
 
         assert repo.git("rev-parse", "b") == b_original
@@ -393,22 +390,21 @@ class TestPropagateFromDetachedHead:
 
 
 class TestWorktreeValidation:
-    def test_error_lists_all_missing(self, repo: RepoHelper, monkeypatch, capsys) -> None:
+    def test_error_lists_all_missing(self, repo: RepoHelper, monkeypatch) -> None:
         repo.branch("b", parent="main")
         repo.branch("c", parent="main")
         repo.checkout("main")
         repo.commit("m2.txt", "m2", "advance")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns())
 
-        err = capsys.readouterr().err
-        assert "b" in err
-        assert "c" in err
+        assert "b" in exc.value.message
+        assert "c" in exc.value.message
 
     def test_propagate_fails_with_active_rebase(
-        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
+        self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
         """An in-scope branch left mid-rebase with UNRESOLVED conflicts aborts propagation,
         pointing the user at the resume command (its onto is b's parent, so it's a would-be
@@ -426,13 +422,13 @@ class TestWorktreeValidation:
         repo.git("rebase", "--onto", "main", "main~1", cwd=wt_b, check=False)
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns())
 
         assert exc.value.code == 4
-        err = capsys.readouterr().err
-        assert "Resolve the conflicts" in err and "git tree propagate" in err
-        assert "b" in err
+        assert "Resolve the conflicts" in exc.value.message
+        assert "git tree propagate" in exc.value.message
+        assert "b" in exc.value.message
 
 
 class TestPropagateMainWorktree:
@@ -455,7 +451,7 @@ class TestPropagateMainWorktree:
         assert "on b" in b_log
 
     def test_rebase_in_primary_worktree_reported_as_unclean(
-        self, repo: RepoHelper, monkeypatch, capsys
+        self, repo: RepoHelper, monkeypatch
     ) -> None:
         # A tree-child mid-rebase (unresolved) in the PRIMARY worktree (no linked worktree) must
         # be detected in the preflight, not misreported as "needs a worktree".
@@ -473,18 +469,17 @@ class TestPropagateMainWorktree:
         repo.git("rebase", "main", check=False)
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns(branch="main"))
 
         assert exc.value.code == 4
-        err = capsys.readouterr().err
-        assert "Resolve the conflicts" in err and "b" in err
-        assert "need worktrees" not in err  # the pre-fix misreport
+        assert "Resolve the conflicts" in exc.value.message and "b" in exc.value.message
+        assert "need worktrees" not in exc.value.message  # the pre-fix misreport
 
 
 class TestPropagatePrunableWorktree:
     def test_deleted_worktree_dir_degrades_cleanly(
-        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
+        self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
         # A worktree dir removed with `rm -rf` (not `git worktree prune`) is still listed
         # by git as prunable. discovery must skip it and degrade to "needs a worktree"
@@ -501,9 +496,9 @@ class TestPropagatePrunableWorktree:
         shutil.rmtree(wt_b)  # dir gone; git still reports the worktree as prunable
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):  # a FileNotFoundError would not be a SystemExit
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns(branch="main"))
-        assert "need worktrees" in capsys.readouterr().err
+        assert "need worktrees" in exc.value.message
 
     def test_detached_prunable_worktree_does_not_crash(self, repo: RepoHelper, tmp_path) -> None:
         # git's canonical prunable example is a DETACHED worktree; its head-name recovery
@@ -532,7 +527,7 @@ class TestTwoTreesResumeIndependently:
         repo.checkout(root)
         repo.commit(shared, f"{root} version", f"{root} edits {shared}")
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch=root))
         return wt
 
@@ -641,7 +636,7 @@ class TestPropagateResumeScope:
         s_before = repo.git("rev-parse", "S")
         s_fork_before = repo.git("config", "branch.S.tree-fork-commit")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
         assert _has_active_rebase(wt_A1)
 
@@ -658,7 +653,7 @@ class TestPropagateResumeScope:
 
     def test_resume_still_unresolved_refuses(self, repo: RepoHelper) -> None:
         _wt_A, wt_A1, _wt_S = self._tree(repo, sibling_conflicts=False)
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
         # Re-run without resolving: the preflight refuses and names the resume command.
         with pytest.raises(TreeError) as exc:
@@ -668,17 +663,16 @@ class TestPropagateResumeScope:
         assert "git tree propagate A" in exc.value.message
         assert _has_active_rebase(wt_A1)  # nothing resumed
 
-    def test_resume_message_names_propagate(self, repo: RepoHelper, capsys) -> None:
+    def test_resume_message_names_propagate(self, repo: RepoHelper) -> None:
         self._tree(repo, sibling_conflicts=False)
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError) as exc:
             cmd_propagate(_ns(branch="A", yes=True))
-        err = capsys.readouterr().err
-        assert "git tree propagate A" in err
-        assert "no need to run `git rebase --continue`" in err
+        assert "git tree propagate A" in exc.value.message
+        assert "no need to run `git rebase --continue`" in exc.value.message
 
     def test_manual_finish_then_resume_is_tolerated(self, repo: RepoHelper) -> None:
         _wt_A, wt_A1, _wt_S = self._tree(repo, sibling_conflicts=False)
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
         # Finish the rebase by hand, then re-run propagate — must reach the same end state.
         (wt_A1 / "shared.txt").write_text("resolved")
@@ -703,7 +697,7 @@ class TestPropagateResumeScope:
         and the unstaged edit, and report success.
         """
         _wt_A, wt_A1, _wt_S = self._tree(repo, sibling_conflicts=False)
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
 
         (wt_A1 / "shared.txt").write_text("resolved")
@@ -711,7 +705,7 @@ class TestPropagateResumeScope:
         # An unrelated tracked file, edited but not staged: the whole trigger.
         (wt_A1 / "a-only.txt").write_text("work in progress")
 
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns(branch="A"))
 
         assert exc.value.code == 4
@@ -735,14 +729,14 @@ class TestPropagateResumeScope:
         advice as a `remedy` argv, so an agent runs it with no human in the loop.
         """
         _wt_A, wt_A1, _wt_S = self._tree(repo, sibling_conflicts=False)
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
 
         (wt_A1 / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_A1)
         (wt_A1 / "a-only.txt").write_text("work in progress")
 
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns(branch="A"))
 
         # Take the command out of the message rather than hardcoding it, so this tracks whatever
@@ -779,7 +773,7 @@ class TestPropagateResumeScope:
         repo.commit("shared.txt", "R version", "R advances shared")  # C1, C2 both drift
         c2_before = repo.git("rev-parse", "C2")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="R", yes=True))
         assert _has_active_rebase(wt_C1)
         (wt_C1 / "shared.txt").write_text("resolved")
@@ -969,7 +963,7 @@ class TestPropagateResumeGuards:
         repo.git("add", "shared.txt", cwd=wt_A)
         repo.git("commit", "-m", "A edits shared again", cwd=wt_A)
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
         assert _has_active_rebase(wt_A1)
 
@@ -1037,7 +1031,7 @@ class TestPropagateNoDescendants:
 
         monkeypatch.chdir(wt1)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_rebase(cli_args(command="rebase", target="main", yes=True, no_descendants=True))
 
         (wt1 / "shared.txt").write_text("resolved")

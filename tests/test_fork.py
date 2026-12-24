@@ -62,7 +62,7 @@ class TestConflictResume:
         repo.commit("shared.txt", "from main", "main modifies shared")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="main"))
 
         # Resolve b's conflict by hand and finish its rebase, as a user would.

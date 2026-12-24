@@ -29,16 +29,16 @@ def _add_remote(repo: RepoHelper, name: str, tmp_path) -> object:
 
 
 class TestPush:
-    def test_push_on_non_tree_branch_refuses(self, repo: RepoHelper, capsys) -> None:
+    def test_push_on_non_tree_branch_refuses(self, repo: RepoHelper) -> None:
         # `git tree push` on a plain branch (e.g. main, which has branch.main.remote from
         # the clone) must refuse — never force-push it to the remote.
         before = repo.git("ls-remote", str(repo.origin), "refs/heads/main").split()[0]
         repo.commit("local.txt", "local", "local-only commit on main")  # diverge locally
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(TreeError) as exc:
             cmd_push(_ns())
 
-        assert "tree-branch" in capsys.readouterr().err
+        assert "tree-branch" in exc.value.message
         after = repo.git("ls-remote", str(repo.origin), "refs/heads/main").split()[0]
         assert after == before  # origin/main untouched
 
@@ -144,16 +144,15 @@ class TestPush:
         assert "refs/heads/b" in repo.git("ls-remote", "--heads", str(upstream))
         assert "refs/heads/b" not in repo.git("ls-remote", "--heads", str(repo.origin))
 
-    def test_errors_when_root_remote_unset(self, repo: RepoHelper, capsys) -> None:
+    def test_errors_when_root_remote_unset(self, repo: RepoHelper) -> None:
         repo.git("config", "--unset", "branch.main.remote")
         repo.branch("child", parent="main")
         repo.checkout("child")
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_push(_ns())
 
-        err = capsys.readouterr().err
-        assert "root tree-branch 'main' has no remote configured" in err
+        assert "root tree-branch 'main' has no remote configured" in exc.value.message
 
     def test_confirmation_prints_remote(
         self, repo: RepoHelper, capsys, tmp_path, monkeypatch

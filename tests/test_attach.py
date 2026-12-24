@@ -67,9 +67,7 @@ class TestAttach:
             cmd_attach(_ns(parent="b"))
         assert discover().parent_of["a"] == "main"
 
-    def test_invalid_parents_raise_before_side_effects(
-        self, repo: RepoHelper, monkeypatch, capsys
-    ) -> None:
+    def test_invalid_parents_raise_before_side_effects(self, repo: RepoHelper, monkeypatch) -> None:
         # A tree-parent must be a local branch: discover() drops any other edge and reports the
         # child as orphaned, so each of these must be refused with nothing written.
         repo.git("tag", "v1")
@@ -83,10 +81,10 @@ class TestAttach:
             with pytest.raises(TreeError) as exc:
                 cmd_attach(_ns(parent=bad))
             assert exc.value.code == 4
-            assert "is not a local branch" in capsys.readouterr().err
+            assert "is not a local branch" in exc.value.message
             assert "feature" not in discover().parent_of
 
-    def test_attach_disjoint_history_clean_error(self, repo: RepoHelper, capsys, tmp_path) -> None:
+    def test_attach_disjoint_history_clean_error(self, repo: RepoHelper, tmp_path) -> None:
         """Attaching to a branch with no common history is a TreeError, not a traceback.
 
         Reaches _register_child's own "No common history" guard, which cmd_branch's
@@ -101,14 +99,13 @@ class TestAttach:
         repo.git("worktree", "remove", str(orphan_wt))
 
         repo.checkout("orphan")
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_attach(_ns(parent="main"))
 
-        err = capsys.readouterr().err
-        assert "No common history" in err
+        assert "No common history" in exc.value.message
 
     def test_reattach_to_a_parent_with_disjoint_history_clean_error(
-        self, repo: RepoHelper, capsys, tmp_path
+        self, repo: RepoHelper, tmp_path
     ) -> None:
         """A recorded fork is only kept against a parent that still shares history."""
         orphan_wt = tmp_path / "orphan-wt"
@@ -122,10 +119,10 @@ class TestAttach:
         repo.git("config", "branch.orphan.tree-fork-commit", repo.git("rev-parse", "orphan"))
 
         repo.checkout("orphan")
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_attach(_ns(parent="main"))
 
-        assert "No common history" in capsys.readouterr().err
+        assert "No common history" in exc.value.message
 
 
 class TestAttachForkCommit:
@@ -336,8 +333,9 @@ class TestDetach:
         repo.git("branch", "orphan")
         repo.checkout("orphan")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(TreeError) as exc:
             cmd_detach(_ns())
+        assert exc.value.code == 5
 
 
 class TestDetachRemoteAnchor:

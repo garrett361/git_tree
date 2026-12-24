@@ -82,8 +82,8 @@ def cmd_skills(args: argparse.Namespace) -> dict | None:
     Every filesystem failure becomes a `TreeError`, so `--json` always gets an envelope. Paths
     reach the disk in several places here (resolving `~`, probing a destination, writing a link),
     and pathlib re-raises `EACCES` from even `exists()`/`is_symlink()`, so the whole body is
-    guarded rather than the write loop alone. `TreeError` is a `SystemExit`, so the more specific
-    errors raised inside pass through untouched.
+    guarded rather than the write loop alone; `TreeError` is neither `OSError` nor `RuntimeError`,
+    so more specific errors raised inside pass through untouched.
     """
     try:
         return _install_or_list_skills(args)

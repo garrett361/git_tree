@@ -90,9 +90,7 @@ class TestRemove:
         assert "wt-B" in removes[0]
         assert "wt-A" in removes[1]
 
-    def test_aborts_when_a_worktree_is_dirty(
-        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
-    ) -> None:
+    def test_aborts_when_a_worktree_is_dirty(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         # main -> A -> B; B has uncommitted work, so the whole op is refused atomically.
         repo.branch("A", parent="main")
         wt_a = repo.worktree("A", str(tmp_path / "wt-A"))
@@ -102,27 +100,26 @@ class TestRemove:
         (wt_b / "dirty.txt").write_text("uncommitted")  # untracked file
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_remove(_ns("A"))
 
-        err = capsys.readouterr().err
-        assert "uncommitted changes" in err
-        assert "B" in err
+        assert "uncommitted changes" in exc.value.message
+        assert "B" in exc.value.message
         # Nothing removed: both worktrees and the tree registration are intact.
         worktrees = repo.git("worktree", "list", "--porcelain")
         assert "wt-A" in worktrees and "wt-B" in worktrees
         assert "A" in discover().parent_of
 
-    def test_aborts_on_staged_change(self, repo: RepoHelper, monkeypatch, capsys, tmp_path) -> None:
+    def test_aborts_on_staged_change(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.branch("A", parent="main")
         wt = repo.worktree("A", str(tmp_path / "wt-A"))
         (wt / "s.txt").write_text("staged")
         repo.git("add", "s.txt", cwd=wt)  # staged, not committed
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_remove(_ns("A"))
-        assert "uncommitted changes" in capsys.readouterr().err
+        assert "uncommitted changes" in exc.value.message
         assert wt.exists()
         assert "A" in discover().parent_of
 
@@ -148,23 +145,23 @@ class TestRemove:
         assert _branch_exists(repo, "A")  # branch kept
         assert "A" not in discover().parent_of  # unregistered
 
-    def test_refuses_to_remove_a_root(self, repo: RepoHelper, capsys) -> None:
+    def test_refuses_to_remove_a_root(self, repo: RepoHelper) -> None:
         repo.branch("A", parent="main")  # main is a root
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_remove(_ns("main"))
-        assert "not a removable tree-branch" in capsys.readouterr().err
+        assert "not a removable tree-branch" in exc.value.message
         assert "A" in discover().parent_of  # nothing changed
 
     def test_refuses_to_remove_current_branch(
-        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
+        self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
         repo.branch("A", parent="main")
         wt = repo.worktree("A", str(tmp_path / "wt-A"))
         monkeypatch.chdir(wt)  # standing on A
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_remove(_ns("A"))
-        assert "the branch you're on" in capsys.readouterr().err
+        assert "the branch you're on" in exc.value.message
         assert wt.exists()
 
     def test_declined_confirmation_removes_nothing(
@@ -203,17 +200,17 @@ class TestRemove:
         assert "B" not in discover().parent_of
         assert "wt-B" not in repo.git("worktree", "list", "--porcelain")
 
-    def test_no_arg_with_no_worktrees_errors(self, repo: RepoHelper, capsys) -> None:
-        with pytest.raises(TreeError):
+    def test_no_arg_with_no_worktrees_errors(self, repo: RepoHelper) -> None:
+        with pytest.raises(TreeError) as exc:
             cmd_remove(_ns())  # only main, no tree-branch worktrees
-        assert "No tree-branch worktrees available" in capsys.readouterr().err
+        assert "No tree-branch worktrees available" in exc.value.message
 
     def test_no_arg_cancel_removes_nothing(self, repo: RepoHelper, pick_fzf, tmp_path) -> None:
         repo.branch("A", parent="main")
         repo.worktree("A", str(tmp_path / "wt-A"))
         pick_fzf()  # cancelled
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(TreeError):
             cmd_remove(_ns())
         assert "A" in discover().parent_of  # nothing removed
 
@@ -305,13 +302,6 @@ class TestRemoveLockedWorktree:
 
 
 class TestRemoveUndeletableWorktree:
-    @pytest.mark.xfail(
-        strict=True,
-        reason="shutil.rmtree's OSError escapes main(), which catches only CalledProcessError and "
-        "TreeError, so --json prints a Python traceback and no envelope after some of the tree is "
-        "already deleted. Fix: catch OSError in _force_remove_worktree and raise TreeError, naming "
-        "the worktree that could not be removed and which ones already were.",
-    )
     def test_rmtree_failure_still_reports_an_envelope(
         self, repo: RepoHelper, tmp_path, capsys
     ) -> None:
@@ -330,10 +320,13 @@ class TestRemoveUndeletableWorktree:
         (sealed / "keep.txt").write_text("cannot be unlinked")
         sealed.chmod(0o500)  # readable and traversable, but its entries cannot be removed
         try:
-            with pytest.raises(SystemExit):
+            with pytest.raises(SystemExit) as exc:
                 main(["remove", "A", "--json", "-y", "--force"])
+            assert exc.value.code == 1
             envelope = json.loads(capsys.readouterr().out)
             assert envelope["ok"] is False
+            assert envelope["error"]["code"] == 1
+            assert str(wt) in envelope["error"]["message"]
         finally:
             sealed.chmod(0o700)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+import sys
 from typing import TYPE_CHECKING, NoReturn
 
 from git_tree._errors import ErrorKind, TreeError
@@ -236,10 +237,14 @@ def _require_healthy_submodules(branches: list[str], graph: Graph) -> None:
             continue
         try:
             sub_paths = _submodule_paths(info.worktree)
-        except TreeError:
-            # Unlike the removal gate, nothing here is about to delete anything, so an
-            # unreadable .gitmodules is not worth blocking a cascade over. The rebase itself
-            # will surface any real submodule problem.
+        except TreeError as err:
+            # Unlike the removal gate, nothing here is about to delete anything, so warn and skip
+            # an unreadable .gitmodules rather than blocking a cascade. The rebase itself will
+            # surface any real submodule problem.
+            print(
+                f"Warning: skipping submodule health check for {b}: {err.message}",
+                file=sys.stderr,
+            )
             continue
         for sub_path in sub_paths:
             if not _check_submodule_health(info.worktree, sub_path):

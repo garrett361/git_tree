@@ -54,25 +54,25 @@ class TestRebuild:
         assert (wt / "mysub" / ".git").exists()
         assert "Initialize submodules" in capsys.readouterr().out
 
-    def test_rebuild_rejects_non_tree_branch(self, repo: RepoHelper, capsys) -> None:
-        with pytest.raises(TreeError):
+    def test_rebuild_rejects_non_tree_branch(self, repo: RepoHelper) -> None:
+        with pytest.raises(TreeError) as exc:
             cmd_rebuild(self._ns("main"))
-        assert "only acts on tree-branches" in capsys.readouterr().err
+        assert "only acts on tree-branches" in exc.value.message
 
-    def test_rebuild_rejects_no_worktree(self, repo: RepoHelper, capsys) -> None:
+    def test_rebuild_rejects_no_worktree(self, repo: RepoHelper) -> None:
         repo.branch("orphan", parent="main")
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_rebuild(self._ns("orphan"))
-        assert "has no worktree" in capsys.readouterr().err
+        assert "has no worktree" in exc.value.message
 
-    def test_rebuild_refuses_dirty_without_force(self, repo: RepoHelper, tmp_path, capsys) -> None:
+    def test_rebuild_refuses_dirty_without_force(self, repo: RepoHelper, tmp_path) -> None:
         repo.branch("child", parent="main")
         wt = repo.worktree("child", str(tmp_path / "wt-child"))
         repo.dirty(cwd=wt)
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_rebuild(self._ns("child", force=False))
-        assert "uncommitted changes" in capsys.readouterr().err
+        assert "uncommitted changes" in exc.value.message
 
         cmd_rebuild(self._ns("child", force=True))
         assert wt.exists()
@@ -90,7 +90,7 @@ class TestRebuild:
         assert "Initialize submodules" not in out
 
     def test_rebuild_points_to_recovery_for_deleted_worktree_dir(
-        self, repo: RepoHelper, tmp_path, capsys
+        self, repo: RepoHelper, tmp_path
     ) -> None:
         # A deleted worktree dir leaves a prunable registration that discover() drops, so the
         # branch looks worktree-less. rebuild can't recreate it in place; it must point the user
@@ -102,9 +102,8 @@ class TestRebuild:
         with pytest.raises(TreeError) as exc:
             cmd_rebuild(self._ns("child"))
         assert exc.value.code == 4
-        err = capsys.readouterr().err
-        assert "git worktree prune" in err
-        assert "git worktree add" in err and "child" in err
+        assert "git worktree prune" in exc.value.message
+        assert "git worktree add" in exc.value.message and "child" in exc.value.message
 
 
 class TestRemoveSubmodule:
@@ -132,9 +131,7 @@ class TestRemoveSubmodule:
         assert repo.git("rev-parse", "--verify", "refs/heads/child")  # branch ref kept
         assert "child" not in discover().parent_of  # detached from the tree
 
-    def test_dirty_submodule_refuses_without_force(
-        self, repo, tmp_path, monkeypatch, capsys
-    ) -> None:
+    def test_dirty_submodule_refuses_without_force(self, repo, tmp_path, monkeypatch) -> None:
         allow_file_protocol(monkeypatch)
         wt = self._child_with_submodule(repo, tmp_path)
         (wt / "mysub" / "dirty.txt").write_text("uncommitted submodule work")
@@ -142,7 +139,7 @@ class TestRemoveSubmodule:
         with pytest.raises(TreeError) as exc:
             cmd_remove(self._ns(force=False))
         assert exc.value.code == 4
-        assert "uncommitted changes" in capsys.readouterr().err
+        assert "uncommitted changes" in exc.value.message
         assert wt.exists()
 
     def test_dirty_submodule_refuses_even_with_ignore_config(
@@ -196,7 +193,7 @@ class TestRemoveSubmodule:
         assert not wt.exists()
         assert "will destroy uncommitted changes" in capsys.readouterr().out
 
-    def test_refuses_when_cwd_inside_worktree(self, repo, tmp_path, monkeypatch, capsys) -> None:
+    def test_refuses_when_cwd_inside_worktree(self, repo, tmp_path, monkeypatch) -> None:
         # A mid-rebase worktree is detached (so the name-based "branch you're on" guard won't
         # fire) yet still tree-mapped, so it WOULD be force-removed out from under a cwd inside
         # it. The path-based cwd guard (which runs before the dirty gate) must stop that.
@@ -216,7 +213,7 @@ class TestRemoveSubmodule:
         with pytest.raises(TreeError) as exc:
             cmd_remove(self._ns())
         assert exc.value.code == 4
-        assert "inside a worktree being removed" in capsys.readouterr().err
+        assert "inside a worktree being removed" in exc.value.message
         assert wt.exists()
 
 
@@ -521,7 +518,7 @@ class TestWorktreeCreationInitsSubmodules:
 
 class TestPropagateSubmoduleHealth:
     def test_propagate_detects_unhealthy_submodule(
-        self, repo: RepoHelper, tmp_path, capsys, monkeypatch
+        self, repo: RepoHelper, tmp_path, monkeypatch
     ) -> None:
         allow_file_protocol(monkeypatch)
 
@@ -535,14 +532,13 @@ class TestPropagateSubmoduleHealth:
 
         corrupt_submodule(wt, "mysub")
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(cli_args(dry_run=False, no_auto_rerere=False, branch=None, yes=True))
-        err = capsys.readouterr().err
-        assert "corrupted submodule state" in err
-        assert "git tree rebuild" in err
+        assert "corrupted submodule state" in exc.value.message
+        assert "git tree rebuild" in exc.value.message
 
     def test_submodule_health_checked_before_clean_state(
-        self, repo: RepoHelper, tmp_path, capsys, monkeypatch
+        self, repo: RepoHelper, tmp_path, monkeypatch
     ) -> None:
         """Ordering invariant: the submodule-health gate runs before the clean-state gate
         (git status crashes on a corrupted submodule). A worktree that is BOTH mid-rebase
@@ -566,11 +562,10 @@ class TestPropagateSubmoduleHealth:
 
         corrupt_submodule(wt, "mysub")
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(cli_args(dry_run=False, no_auto_rerere=False, branch="main", yes=True))
-        err = capsys.readouterr().err
-        assert "corrupted submodule state" in err  # health gate won
-        assert "rebase in progress" not in err  # clean gate never got to report
+        assert "corrupted submodule state" in exc.value.message  # health gate won
+        assert "rebase in progress" not in exc.value.message  # clean gate never got to report
 
     def test_propagate_passes_with_uninitialized_submodules(
         self, repo: RepoHelper, tmp_path, monkeypatch
@@ -594,7 +589,7 @@ class TestRebaseSubmoduleHealth:
     """Coverage gap #1: cmd_rebase health check (both branch and descendants)."""
 
     def test_rebase_detects_unhealthy_submodule_on_descendant(
-        self, repo: RepoHelper, tmp_path, capsys, monkeypatch
+        self, repo: RepoHelper, tmp_path, monkeypatch
     ) -> None:
         allow_file_protocol(monkeypatch)
 
@@ -617,7 +612,7 @@ class TestRebaseSubmoduleHealth:
         corrupt_submodule(wt_grand, "mysub")
         monkeypatch.chdir(wt_child)
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(
                 cli_args(
                     command="rebase",
@@ -627,12 +622,11 @@ class TestRebaseSubmoduleHealth:
                     yes=True,
                 )
             )
-        err = capsys.readouterr().err
-        assert "corrupted submodule state" in err
-        assert "grandchild" in err
+        assert "corrupted submodule state" in exc.value.message
+        assert "grandchild" in exc.value.message
 
     def test_rebase_detects_unhealthy_submodule_on_branch(
-        self, repo: RepoHelper, tmp_path, capsys, monkeypatch
+        self, repo: RepoHelper, tmp_path, monkeypatch
     ) -> None:
         # cmd_rebase health-checks the branch itself, a distinct call site from the
         # descendant check above (and one propagate never exercises).
@@ -649,7 +643,7 @@ class TestRebaseSubmoduleHealth:
         corrupt_submodule(wt, "mysub")
         monkeypatch.chdir(wt)
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_rebase(
                 cli_args(
                     command="rebase",
@@ -659,8 +653,7 @@ class TestRebaseSubmoduleHealth:
                     yes=True,
                 )
             )
-        err = capsys.readouterr().err
-        assert "corrupted submodule state" in err
+        assert "corrupted submodule state" in exc.value.message
 
 
 class TestCheckSubmoduleHealth:
@@ -788,7 +781,7 @@ class TestForceRemoveWorktree:
         assert not wt.exists()
 
     def test_raises_when_worktree_still_registered(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo: RepoHelper, tmp_path, monkeypatch
     ) -> None:
         """Gap #5: worktree remains in git's list after all stages — raises TreeError."""
         repo.branch("child", parent="main")
@@ -807,16 +800,16 @@ class TestForceRemoveWorktree:
         monkeypatch.setattr(git_mod, "git_echo_ok", fake_git_echo_ok)
         monkeypatch.setattr(shutil, "rmtree", lambda p: None)  # Don't actually delete
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             _force_remove_worktree(wt, "child")
-        assert "Could not fully deregister" in capsys.readouterr().err
+        assert "Could not fully deregister" in exc.value.message
 
 
 class TestRebuildCwdGuard:
     """Coverage gap #6: cmd_rebuild refuses when cwd is inside target worktree."""
 
     def test_rebuild_refuses_from_subdirectory_of_worktree(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo: RepoHelper, tmp_path, monkeypatch
     ) -> None:
         repo.branch("child", parent="main")
         wt = repo.worktree("child", str(tmp_path / "wt-child"))
@@ -825,10 +818,9 @@ class TestRebuildCwdGuard:
 
         monkeypatch.chdir(subdir)
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_rebuild(cli_args(branch="child", yes=True, force=False))
-        err = capsys.readouterr().err
-        assert "inside its worktree" in err
+        assert "inside its worktree" in exc.value.message
 
 
 class TestRebuildCorruptedGitStatus:
@@ -886,9 +878,8 @@ class TestSubmoduleInitFailure:
         with pytest.raises(TreeError) as exc:
             cmd_rebuild(cli_args(branch="child", yes=True, force=True))
         assert exc.value.code == 4
-        captured = capsys.readouterr()
-        assert "submodule init failed" in captured.err
-        assert "is healthy" not in captured.out  # never claims health it didn't verify
+        assert "submodule init failed" in exc.value.message
+        assert "is healthy" not in capsys.readouterr().out  # never claims health it didn't verify
         assert wt.exists()  # the worktree was still recreated
 
     def test_branch_warns_but_succeeds_when_submodule_init_fails(
@@ -943,6 +934,15 @@ class TestUnparseableGitmodules:
         assert envelope["ok"] is False
         assert envelope["error"]["code"] == 4
 
+    def test_propagate_dry_run_warns_and_exits_cleanly(
+        self, repo: RepoHelper, tmp_path, capsys
+    ) -> None:
+        wt = self._repo_with_bad_gitmodules(repo, tmp_path)
+        main(["propagate", "main", "--dry-run"])
+        err = capsys.readouterr().err
+        assert err.count("Warning: skipping submodule health check for child:") == 1
+        assert str(wt / ".gitmodules") in err
+
     @pytest.mark.xfail(
         strict=True,
         reason="_remove_blocking_dirt returns one bool for four situations (real dirt, unreadable "
@@ -955,9 +955,9 @@ class TestUnparseableGitmodules:
     def test_refusal_names_the_real_cause(self, repo: RepoHelper, tmp_path) -> None:
         """Failing closed is right; describing it as dirt is not.
 
-        The parse error reaches stderr only because `TreeError.__init__` prints on construction,
-        and never reaches the envelope at all. An agent reading the message is told to re-run with
-        `--force` "to discard uncommitted work" that does not exist.
+        The parse error is swallowed by `_remove_blocking_dirt` and never reaches stderr or the
+        envelope. An agent reading the message is told to re-run with `--force` "to discard
+        uncommitted work" that does not exist.
         """
         self._repo_with_bad_gitmodules(repo, tmp_path)
         with pytest.raises(TreeError) as exc:

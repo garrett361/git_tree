@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from git_tree._graph import discover, roots
@@ -24,6 +26,47 @@ class TestGitFailureSurfacesCleanly:
         assert "git command failed" in err
         assert "git worktree list --porcelain" in err
         assert "fatal" in err  # git's own stderr is included
+
+    def test_main_renders_tree_error_once_in_human_and_json_modes(
+        self, repo: RepoHelper, capsys
+    ) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["detach", "main"])
+        assert exc.value.code == 5
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.count("main is not in the tree.") == 1
+
+        with pytest.raises(SystemExit) as exc:
+            main(["detach", "main", "--json"])
+        assert exc.value.code == 5
+        captured = capsys.readouterr()
+        assert captured.err.count("main is not in the tree.") == 1
+        envelope = json.loads(captured.out)
+        assert envelope["ok"] is False
+        assert envelope["error"]["code"] == 5
+        assert envelope["error"]["message"] == "main is not in the tree."
+
+    def test_main_renders_oserror_as_clean_exit_1(self, tmp_path, capsys) -> None:
+        not_a_dir = tmp_path / "file"
+        not_a_dir.write_text("occupied")
+        with pytest.raises(SystemExit) as exc:
+            main(["manpage", "--install", "--dir", str(not_a_dir)])
+        assert exc.value.code == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert str(not_a_dir) in captured.err
+
+    def test_remove_from_detached_head_does_not_leak_fatal(
+        self, repo: RepoHelper, tmp_path, capsys
+    ) -> None:
+        repo.branch("A", parent="main")
+        repo.worktree("A", str(tmp_path / "wt-A"))
+        repo.git("checkout", "--detach")
+
+        main(["remove", "A", "--dry-run"])
+
+        assert capsys.readouterr().err == ""
 
 
 class TestCycles:

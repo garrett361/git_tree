@@ -7,6 +7,7 @@ import pytest
 from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._cmd_remove import cmd_remove
+from git_tree._errors import ConflictError
 from git_tree._graph import discover
 
 from .conftest import RepoHelper, cli_args
@@ -176,7 +177,7 @@ class TestSquashMergeCleanup:
         repo.commit("conflict.txt", "main version\n", "main creates conflict.txt")
 
         monkeypatch.chdir(wt_c)
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_rebase(_rebase_ns("main"))
 
         # Resolve and resume via the documented recovery path: re-run the propagate of the child.

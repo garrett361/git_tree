@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from git_tree._cmd_propagate import cmd_propagate
+from git_tree._errors import ConflictError, TreeError
 from git_tree._git import _stash_push_if_created
 
 from .conftest import RepoHelper, cli_args
@@ -60,14 +61,14 @@ class TestRebaseFailureReported:
         hook.chmod(0o755)
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):
+        with pytest.raises(TreeError):
             cmd_propagate(_ns(branch="main"))
 
         # b was not actually moved onto main (the rebase was rejected).
         assert "advance main" not in repo.git("log", "--oneline", "b")
 
     def test_stash_is_named_when_the_rebase_never_starts(
-        self, repo: RepoHelper, monkeypatch, tmp_path, capsys
+        self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
         """A rebase rejected before it starts leaves the auto-stash with nothing to pop it.
 
@@ -89,19 +90,19 @@ class TestRebaseFailureReported:
         hook.chmod(0o755)
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):
+        with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns(branch="main"))
 
         stash = repo.git("rev-parse", "refs/stash")
         assert stash  # the work is recoverable...
         # ...and the error says exactly how. `apply` rather than `pop`, and by SHA rather than
         # `stash@{0}`, which can be another worktree's entry by the time anyone reads it.
-        assert f"git stash apply {stash}" in capsys.readouterr().err
+        assert f"git stash apply {stash}" in exc.value.message
 
 
 class TestStashAdviceOnConflict:
     def test_conflict_exit_names_apply_and_the_stash_commit(
-        self, repo: RepoHelper, monkeypatch, tmp_path, capsys
+        self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
         """The other site that quotes a stash to the user, reached when the rebase does start.
 
@@ -118,9 +119,9 @@ class TestStashAdviceOnConflict:
         repo.commit("shared.txt", "main version", "main edits shared")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError) as exc:
             cmd_propagate(_ns(branch="main"))
 
         stash = repo.git("rev-parse", "refs/stash")
         assert stash
-        assert f"git stash apply {stash}" in capsys.readouterr().err
+        assert f"git stash apply {stash}" in exc.value.message

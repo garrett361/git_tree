@@ -8,6 +8,7 @@ import re
 import pytest
 
 from git_tree._cmd_propagate import cmd_propagate
+from git_tree._errors import ConflictError
 from git_tree._render import _render_completions
 from git_tree.cli import _build_parser, main
 
@@ -210,7 +211,7 @@ class TestStreamingResults:
         repo.checkout("main")
         repo.commit("shared.txt", "from main", "conflict with b, clean for a")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(ConflictError):
             cmd_propagate(_prop_ns(yes=True))
 
         out = capsys.readouterr().out

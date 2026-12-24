@@ -98,7 +98,9 @@ class TestLog:
         with pytest.raises(SystemExit) as exc:
             cmd_log(argparse.Namespace(extra=[]))
         assert exc.value.code == 0
-        assert capsys.readouterr().out.strip() == "Not on a tree-branch."
+        captured = capsys.readouterr()
+        assert captured.out.strip() == "Not on a tree-branch."
+        assert captured.err == ""
 
     def test_flags_without_separator(self, repo: RepoHelper, capture) -> None:
         """git tree log --graph should work without requiring '--'."""

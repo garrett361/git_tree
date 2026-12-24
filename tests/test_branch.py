@@ -22,16 +22,16 @@ class TestBranch:
         assert repo.git("rev-parse", "child") == head_before
         assert "child" in repo.git("worktree", "list", "--porcelain")
 
-    def test_worktree_add_failure_raises(self, repo: RepoHelper, capsys, tmp_path) -> None:
+    def test_worktree_add_failure_raises(self, repo: RepoHelper, tmp_path) -> None:
         # A path that already exists as a file makes `git worktree add` fail; cmd_branch
         # must surface that as a clear error and not register a half-created branch.
         bad_path = tmp_path / "exists"
         bad_path.write_text("not a directory")
 
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_branch(_ns(name="child", path=str(bad_path)))
 
-        assert "failed to create worktree" in capsys.readouterr().err
+        assert "failed to create worktree" in exc.value.message
         assert "child" not in discover().parent_of
 
 
@@ -81,7 +81,7 @@ class TestBranchExisting:
         assert fork == repo.git("merge-base", "main", "feature")
         assert fork != repo.git("rev-parse", "main")  # the merge-base, not the parent tip
 
-    def test_no_common_history_raises_no_worktree(self, repo: RepoHelper, capsys, tmp_path) -> None:
+    def test_no_common_history_raises_no_worktree(self, repo: RepoHelper, tmp_path) -> None:
         orphan_wt = tmp_path / "orphan-wt"
         repo.git("worktree", "add", "--detach", str(orphan_wt))
         _git("checkout", "--orphan", "orphan", cwd=orphan_wt)
@@ -91,9 +91,9 @@ class TestBranchExisting:
         repo.git("worktree", "remove", str(orphan_wt))
 
         target = tmp_path / "wt-orphan"
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_branch(_ns(name="orphan", path=str(target)))
-        assert "No common history" in capsys.readouterr().err
+        assert "No common history" in exc.value.message
         assert not target.exists()  # validated before the worktree is created
 
     def test_self_branch_raises(self, repo: RepoHelper, tmp_path) -> None:
@@ -142,24 +142,20 @@ class TestBranchParentFlag:
         assert graph.parent_of["child"] == "other"
         assert repo.git("rev-parse", "child") == repo.git("rev-parse", "other")
 
-    def test_parent_flag_nonexistent_branch_raises(
-        self, repo: RepoHelper, capsys, tmp_path
-    ) -> None:
+    def test_parent_flag_nonexistent_branch_raises(self, repo: RepoHelper, tmp_path) -> None:
         target = tmp_path / "wt-child"
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_branch(_ns(name="child", path=str(target), parent="nope"))
-        assert "No such branch" in capsys.readouterr().err
+        assert "No such branch" in exc.value.message
         assert "child" not in discover().parent_of
         assert not target.exists()
 
-    def test_parent_flag_branch_without_worktree_raises(
-        self, repo: RepoHelper, capsys, tmp_path
-    ) -> None:
+    def test_parent_flag_branch_without_worktree_raises(self, repo: RepoHelper, tmp_path) -> None:
         repo.git("branch", "no-wt")  # exists, but never given a worktree
         target = tmp_path / "wt-child"
-        with pytest.raises(TreeError):
+        with pytest.raises(TreeError) as exc:
             cmd_branch(_ns(name="child", path=str(target), parent="no-wt"))
-        assert "worktree" in capsys.readouterr().err
+        assert "worktree" in exc.value.message
         assert "child" not in discover().parent_of
         assert not target.exists()
 
