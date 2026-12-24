@@ -1,0 +1,101 @@
+# Architecture
+
+## 1. Concepts
+
+- **Tree**: a rooted hierarchy of local git branches connected by parent edges. A repository can hold multiple independent trees (a forest). A tree has one remote, read from its root branch.
+- **Branch**: a local ref participating in a tree. Non-root branches have a recorded parent and fork commit; root branches have no parent edge and no `BranchInfo` entry.
+- **Parent edge**: the directed dependency `parent -> child` saying that `child` stacks its own commits on top of `parent`.
+- **Fork commit**: the commit on `child`'s history separating upstream history from `child`'s own commits (normally the `parent` tip `child` was last rebased onto). It is the exclude boundary passed to `git rebase --onto <parent> <fork>`.
+- **Worktree**: a git checkout of a branch. In practice most non-root branches live in linked worktrees so the whole tree stays checked out at once, though a non-root branch can live in the primary worktree or have no worktree at all (for example after `split --no-worktree`); cascades require every in-scope branch to have a worktree.
+- **Cascade**: a breadth-first traversal (`Graph.downstream_from()`) that rebases every descendant of a changed branch in topological order (parents before children).
+- **Resume**: continuing a cascade that halted on a merge conflict by finishing the interrupted rebase, recording its actual replay base, rebasing onto the live parent if it moved while paused, and continuing through the remaining descendants.
+
+## 2. Dependency storage
+
+All tree metadata lives in git config with no external state files or commit labels:
+
+- `branch.<name>.tree-parent-branch <parent>`: the structural edge naming the branch `<name>` stacks on.
+- `branch.<name>.tree-fork-commit <commit>`: the parent tip `<name>` last rebased onto, set on `branch`, `attach`, and `split`, and updated after each successful rebase.
+- `branch.<root>.remote <remote>`: the tree's single remote, resolved via `_root_remote` and `root_of` for push and status rather than per branch.
+
+`_get_fork_commit` honors the stored fork commit only when it resolves to an ancestor of the branch; otherwise (a missing key, legacy branch, or manual history rewrite that moved the stored SHA off the branch's line) it falls back to `git merge-base <parent> <branch>`. That stored boundary is required once a parent moves ahead of its child, because `merge-base(parent, child)` drifts backward when the parent is amended or rebased.
+
+`--fork <commit>` on `attach` and `rebase` sets the boundary explicitly; `_resolve_fork_arg` refuses a commit that is not an ancestor of the branch, since `_get_fork_commit` would silently ignore it. Without `--fork`, `attach` records `merge-base`, with one deliberate exception: re-attaching a branch to its current parent keeps the existing recorded fork when it is still an ancestor of the branch and not an ancestor of the merge-base (the parent was rewritten, so the merge-base drifted below it). A recorded fork at or below the merge-base is replaced, because `fork..merge-base` is already on the parent and replaying it would conflict. Attaching to a new parent always records the merge-base. To reset a kept fork to the merge-base, pass `--fork $(git merge-base <parent> <branch>)` explicitly.
+
+## 3. Cascade, fork boundary, and resume
+
+A cascade runs in topological order (BFS via `Graph.downstream_from()`). Before rewriting anything, `_require_ready` verifies that every in-scope branch has a worktree (`_require_worktrees`), healthy submodules (`_require_healthy_submodules`), and a clean or resumable worktree state (`_require_clean_state`).
+
+For each child, `_rebase_branch` stashes a dirty worktree, runs `git rebase --no-reapply-cherry-picks --onto <parent> <fork>`, records `rev-parse <parent>` as the new fork commit on success, and pops the stash. Three git configs are explicitly disabled on every rebase invocation:
+
+- `rebase.updateRefs=false`: prevents git from relocating sibling local branches sitting on replayed commits; git-tree moves refs only through its own cascade.
+- `rebase.autoSquash=false` and `rebase.rebaseMerges=false`: prevent non-`pick` verbs (`fixup`, `label`, `merge`) from entering the rebase todo list, which `_is_interactive_rebase` uses to distinguish user-started interactive rebases from git-tree's own cascade.
+
+When a rebase stops on an empty patch (possible under the legacy apply backend or older git), `_skip_empty_commits` skips only when `git diff --quiet HEAD` confirms both index and worktree match `HEAD`; if unstaged changes remain, `_refuse_unfinished_replay` stops with a targeted stash command so user work and staged conflict resolutions are never discarded. Stash recovery hints always cite the stash commit SHA rather than `stash@{0}`, because `refs/stash` is shared across all worktrees in a repository. Conflict resolutions auto-replay across the cascade via `-c rerere.enabled=true` unless `--no-auto-rerere` is passed.
+
+On a real conflict, `_conflict_exit` leaves the worktree mid-rebase and raises `ConflictError` (exit 3) carrying the stuck branch, worktree, conflicted files, and a runnable `remedy` argv. Resuming runs `_advance_branch` in two legs: first it verifies git-tree owns the rebase (`_foreign_rebase_reason` checks four cases: no tree-parent, interactive rebase, unreadable `onto` base, or `onto` neither equal to nor an ancestor of the tree-parent), verifies no unmerged files remain, finishes the rebase with `GIT_EDITOR=true`, and records the fork commit at `actual_onto` (the base the rebase actually replayed onto, not the live parent, which could exclude the branch's own commits). Second, it runs a normal `_rebase_branch` from `actual_onto` onto the live parent, which is a no-op if the parent stood still and otherwise picks up commits the parent gained while interrupted. Because `rebase` commits the new parent edge before rebasing, a conflict during `rebase` resumes through the same path, and `rebase` refuses before reparenting if any branch in the subtree is already mid-rebase (`_mid_rebase_branches`) because moving the branch would invalidate the paused descendant's `onto` base. Passing `--no-descendants` requires no persisted state across conflicts: the flag is preserved in the conflict's `remedy` argv.
+
+## 4. Stale-fork detection
+
+`_stale_fork_boundary` (in `_graph.py`) and its pre-flight gate `_require_fresh_forks` (in `_guards.py`) catch a common post-rewrite hazard before any rebase runs: a branch that does not descend from its parent and whose replay range `fork..branch` opens with its own copies of commits the parent already gained since `fork` (typically after the parent was rewritten and the branch was attached at their merge-base). `--no-reapply-cherry-picks` cannot drop these copies because `fork` is passed as `<upstream>`, so nothing on the parent side is compared and replaying them causes spurious conflicts.
+
+Detection works in two stages and skips any range containing merge commits:
+
+1. Collect the leading commits of `fork..branch` whose subjects match `fork..parent`, matching each parent commit at most once.
+2. Run `git cherry <parent> <last> <first>^` over that run and take only the leading commits marked `-` (patch-equivalent to a commit on `parent`), so a commit matching only by subject (such as a generic "wip" commit) is never falsely dropped.
+
+If any copies are found, the last copy's SHA is the suggested `--fork` boundary. Fresh `propagate` and `rebase` runs refuse before rewriting with `ErrorKind.STALE_FORK` and per-branch `--fork` fixes (overridable with `--allow-stale-fork`), and the JSON forest query surfaces the boundary as `stale_fork`. A resume `propagate` skips stale-fork detection because the cascade's descendants were already checked before it started and a half-replayed range would misread; `rebase --fork` skips it for the named branch because the caller supplied its boundary explicitly, while still checking its descendants.
+
+## 5. Submodule gates
+
+Submodule readers live in `_git.py` and pre-flight gates in `_guards.py`:
+
+- `_submodule_paths(worktree)` parses `.gitmodules` with `configparser` and returns existing paths. Because git accepts `.gitmodules` syntax that `configparser` rejects (such as repeated `[submodule "x"]` sections), parse failures raise `TreeError`: destructive checks (`_remove_blocking_dirt`) treat that as "cannot prove clean", while cascade health checks let git itself surface any real submodule failure.
+- `_check_submodule_health(worktree, submodule_path)` resolves the submodule's `.git` file to its gitdir and checks that `HEAD` exists without invoking git, since git crashes on corrupted submodules. A missing `.git` (uninitialized) counts as healthy for cascades because rebasing needs no submodule content.
+- `_require_healthy_submodules` runs before `_require_clean_state` in `propagate` and `rebase` because `git status` crashes on a corrupted submodule.
+- `_require_initialized_submodules` guards `split --child` (the one path that runs `git reset --hard` in an existing worktree) and also runs before `git status`. It refuses only when `submodule.recurse` is true, inspecting the gitlinks recorded by the target commit (`_gitlink_paths`) rather than `.gitmodules` on disk: a submodule added by the target is invisible on disk, one dropped by the target needs no recursion, and an unchanged uninitialized gitlink still aborts `reset --hard` after partly rewriting the index and worktree. A missing `.git` suggests `git submodule update --init --recursive`; an unresolvable `.git` suggests `git tree rebuild`, because `init` can fail on a half-created gitdir.
+- `_init_submodules` and `_init_submodules_or_warn` populate submodules after worktree creation, since `git worktree add` never populates submodules on any git version. `branch` and `split` warn on failure (skippable with `--no-submodule-init`); `rebuild` raises because repairing submodule health is why it ran.
+- `_force_remove_worktree` performs multi-stage removal (`git worktree remove`, then `shutil.rmtree` plus `git worktree prune`, then verification).
+
+## 6. Commands
+
+Command semantics, flags, and the JSON envelope contract live in `git tree -h` and `git tree <cmd> -h`. Architecturally, commands fall into four roles:
+
+| Role | Mechanism | Commands |
+| --- | --- | --- |
+| Inspect | discover graph and hydrate status, or stream `git log` | `tree` (default), `log` |
+| Reshape | manage branch edges and worktrees | `branch`, `attach`, `detach`, `split`, `remove`, `rebuild` |
+| Cascade and sync | run gates, cascade rebases, resume conflicts, or push | `propagate`, `rebase`, `push` |
+| Tooling | list or link skills, emit man page or completions | `skills`, `manpage`, `completions` |
+
+Bundled Agent Skills under `git_tree/skills/` install as directory symlinks into `~/.claude/skills/` and `~/.agents/skills/`. Ownership checks the symlink's stored target shape (`.../git_tree/skills/<name>`) rather than resolving it, so moved clones, venv rebuilds, and dangling links stay recognized and repairable while foreign paths are refused.
+
+The JSON envelope has no version field: forward compatibility relies on consumers ignoring unknown fields and default-arming unknown `error.kind` values, pinning the tool version for stability. Query commands return payloads, while mutation envelopes stay bare (`{command, ok: true}`) so callers re-query the forest for post-operation state; `push` currently returns `skipped` as the one non-bare mutation payload because the skip set is not re-derivable from the forest alone.
+
+## 7. Code structure
+
+```mermaid
+flowchart TB
+  L5["L5: CLI surface (parser, main, JSON envelope)"]
+  L4["L4: Command handlers (flat, no cross-imports)"]
+  L3["L3: Display, pre-flight gates, cascade engine"]
+  L2["L2: Dependency graph, discovery, fork & stale-fork"]
+  L1["L1: Git subprocess, config, worktree, submodule, prompt"]
+  L0["L0: Errors, subcommand registry, roff & completion renderers"]
+  L5 --> L4
+  L4 --> L3
+  L3 --> L2
+  L2 --> L1
+  L1 --> L0
+```
+
+`git_tree/` is organized into flat modules in a strictly acyclic, one-way import graph. `RANK` in `tests/test_repo_structure.py` is the authoritative module list and layer order; do not duplicate the per-module list in docs.
+
+- **L0** holds dependency-free foundations: error types and the closed `ErrorKind` `StrEnum`, the `@subcommand` registry, and the parser-driven man page and shell-completion renderers.
+- **L1** wraps git subprocesses, config access, ANSI color, worktree/submodule/rebase state readers, and interactive prompts.
+- **L2** models the branch dependency graph (`Graph`, `BranchInfo`, `BranchSnapshot`), builds it from git config and `git worktree list` (`discover()`), resolves roots and fork commits, and detects stale forks. `Graph` carries `parent_of`, `children_of`, `branches`, `worktree_of` (including roots, which have no `BranchInfo`), plus `cycles` and `orphans` diagnostics.
+- **L3** holds tree display and JSON serialization, pre-flight safety gates, and the cascade engine (plus the skills command). `_engine -> _guards` is the sole declared same-rank edge (`_skip_empty_commits` calls `_refuse_unfinished_replay`).
+- **L4** holds the remaining per-command handlers. Command modules never import each other; helpers shared by two commands live in L3 (`_guards` or `_engine`).
+- **L5** (`cli.py`) owns the CLI boundary: `_build_parser()` (the single source of truth feeding dispatch, `-h`, roff man page, and bash/zsh completions), `main()`, JSON envelope rendering, and the two non-envelope commands (`completions` and `manpage`).
+
+`__init__.py` (which imports every `_cmd_*` subcommand module to run its `@subcommand` decorator) and `__main__.py` (which invokes `cli:main`) sit outside the rank table in `NOT_LAYERED`.
