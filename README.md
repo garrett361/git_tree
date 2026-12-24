@@ -23,70 +23,36 @@ By design git-tree is a **light wrapper around plain git**: it automates the boo
 
 ## Install
 
-Direct from github:
-
 ```sh
-uv tool install git+https://github.com/garrett361/git_tree
+uv tool install git+https://github.com/garrett361/git_tree   # or editable: uv tool install -e /path/to/git_tree
 ```
 
-This creates an isolated venv, installs `git-tree`, and symlinks the executable to `~/.local/bin/git-tree`. Git auto-discovers it as `git tree`. Update later with `uv tool upgrade git-tree`.
+This puts `git-tree` on PATH in an isolated venv; git auto-discovers it as `git tree`. Upgrade later with `uv tool upgrade git-tree`.
 
-For local development, install from a clone in editable mode instead:
-
-```sh
-uv tool install -e /path/to/git_tree
-```
-
-To make `git tree --help` work, install the man page once:
+Optional one-time setup for the man page (so `git tree --help` works; otherwise use `git tree -h`) and the bundled [Agent Skills](https://agentskills.io):
 
 ```sh
 git tree manpage --install   # writes ~/.local/share/man/man1/git-tree.1
+git tree skills --install    # symlinks bundled skills into ~/.claude/skills and ~/.agents/skills
 ```
 
-Without it, `git tree --help` fails (git looks for a man page); use `git tree -h` or `git-tree --help` instead.
+Run `git tree skills` to list the bundled skills and their destinations. Skills install at user scope (every repo) as symlinks and refuse to overwrite paths git-tree did not create.
 
-### Agent skills
+## Commands
 
-git-tree bundles six [Agent Skills](https://agentskills.io) covering the workflows that are easiest to get wrong: cleaning up after a squash-merge, resolving a conflict mid-cascade, repairing a broken tree, handing a plan off to a fresh worktree and picking it up again, and opening a stack of GitHub PRs for a branch chain. Install them once:
+Run `git tree -h` for the full command list and JSON contract, and `git tree <cmd> -h` for each command's arguments and flags.
 
-```sh
-git tree skills --install   # links into ~/.claude/skills and ~/.agents/skills
-```
-
-They install at user scope, so they apply in every repo you use git-tree in, not just this one. Claude Code invokes them as `/git-tree-land`, `/git-tree-propagate`, `/git-tree-doctor`, `/git-tree-plan`, `/git-tree-plan-impl`, `/git-tree-stack-prs`; Codex as `$git-tree-land` and so on; both also load them on their own when the task matches. `git tree skills` lists what is bundled and where it would go, and `--dir DIR` installs somewhere else. The install symlinks, so a `git pull` in an editable clone updates both harnesses with no reinstall, and re-running it repairs links left dangling by a moved clone. It refuses rather than overwriting anything at those paths that git-tree did not write.
-
-## Usage
-
-```sh
-git tree                               # show the current branch's tree
-git tree --all                         # show every tree
-git tree branch <path> <name>          # create or adopt a child branch with a worktree
-git tree attach [parent]               # attach current branch to tree
-git tree detach [branch]               # remove a branch from the tree (default: current; keeps branch + worktree)
-git tree remove [branch]               # remove a subtree's worktrees + unregister its branches (keeps refs)
-git tree rebuild [branch]              # rebuild a corrupted worktree from the branch tip (keeps branch + tree config)
-git tree propagate [branch]            # cascade a branch's changes to descendants (default: current; also resumes after a conflict)
-git tree rebase <target> [branch]      # reparent + rebase a branch onto <target>, then propagate (default: current)
-git tree split                         # split current branch into parent + child
-git tree push [branch]                 # push a branch + descendants (default: current; --force-with-lease)
-git tree log                           # show a git log graph across the whole tree
-git tree skills [--install]            # list the bundled agent skills; --install links them into your harnesses
-git tree manpage [--install]           # emit the man page (roff); --install writes it to the man path
-git tree completions <zsh|bash>        # emit the shell completion script
-git tree --version                     # print git-tree <version>
-```
+- **Inspect**: `git tree` shows branch status across the tree; `log` shows a `git log` graph for the tree.
+- **Shape**: `branch` creates or adopts a child branch with a worktree; `split` splits the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
+- **Cascade and push**: `propagate` cascades a branch's changes to its descendants (and resumes after a conflict); `rebase` reparents a branch onto a new base, rebases it there, and cascades; `push` force-pushes a branch and its descendants with lease checks.
+- **Tooling**: `skills`, `manpage`, and `completions` handle bundled agent skills, the man page, and shell completions. Scripts and AI agents can pass `--json` for one JSON object on stdout with diagnostics on stderr.
 
 > [!WARNING]
 > These commands touch more than the current branch:
 >
-> - **`propagate`, `rebase`, `push`**: the named branch (default: current) and all its descendants (rebase or force-push the whole subtree). `push` always acts on the current branch.
+> - **`propagate`, `rebase`, `push`**: act on the named branch (default: current) and all its descendants, rebasing or force-pushing the whole subtree.
 > - **`remove`**: deletes worktrees and unregisters the entire subtree (branch refs are kept).
 > - **`split --child`**: re-points the current branch's existing child branches onto the new branch.
->
-> `propagate`/`rebase`/`push`/`remove` support `--dry-run` to preview first. Pass
-> `--no-descendants` to `propagate`/`rebase` to act on the named branch only, without cascading.
-
-Interactive commands (`split`, and the confirmation-gated `propagate`/`rebase`/`push`/`remove`/`rebuild`/`detach`) take flags to run without prompting: `-y`/`--yes` skips a confirmation, and `--dry-run` previews `propagate`/`rebase`/`push`/`remove` first. `remove` and `rebuild` take `--force` to act despite anything they would otherwise refuse to destroy: uncommitted changes (in the worktree or a submodule), a rebase left in progress, or a worktree too broken to inspect. Each refusal names what it found, and `--force` destroys exactly that. See `git tree <cmd> -h` for each command's flags.
 
 ## Examples
 
@@ -155,10 +121,7 @@ git tree detach && git tree attach fused-rmsnorm-kernel
 
 (After step 3, `fsdp2-sharding` is gone from the tree; its branch ref is kept.)
 
-`git tree rebase` reparents a branch (the second argument, or the current branch) onto `<target>` and rebases the branch's own
-commits there, excluding the old parent's now-redundant commits (via the recorded fork boundary,
-so a squash-merged parent's commits drop out), then cascades the result to every descendant.
-Think of it as three steps:
+`git tree rebase` reparents a branch (the second argument, or the current branch) onto `<target>` and rebases the branch's own commits there, excluding the old parent's now-redundant commits (via the recorded fork boundary, so a squash-merged parent's commits drop out), then cascades the result to every descendant. Think of it as three steps:
 
 1. `git tree attach <target>`: record the new parent (no history change).
 2. rebase the branch itself onto `<target>`.
@@ -168,15 +131,7 @@ The middle step is the part `attach` and `propagate` don't do.
 
 ### Resuming after a conflict
 
-When a `propagate` or `rebase` hits a merge conflict, the cascade stops with one worktree
-mid-rebase and prints the exact command to resume with. Resolve the conflicts and `git add`
-them, then **re-run `git tree propagate <branch>`**, naming the branch you were operating on.
-git-tree finishes the interrupted rebase for you (no raw `git rebase --continue`) and continues
-the cascade, scoped to that branch's subtree. A `rebase` conflict resumes the same way: the
-reparent is already recorded when it stops, so `git tree propagate <branch>` finishes the branch's
-rebase onto its new target and cascades.
-
-Example:
+When a `propagate` or `rebase` hits a merge conflict, the cascade stops with one worktree mid-rebase and prints the exact command to resume with. Resolve the conflicts and `git add` them, then **re-run `git tree propagate <branch>`**, naming the branch you were operating on. git-tree finishes the interrupted rebase for you (no raw `git rebase --continue`) and continues the cascade, scoped to that branch's subtree. A `rebase` conflict resumes the same way: the reparent is already recorded when it stops, so `git tree propagate <branch>` finishes the branch's rebase onto its new target and cascades.
 
 ```
 # You add commits to the `dataloader` worktree and propagate the change down.
@@ -201,48 +156,18 @@ git tree propagate dataloader
 
 ## How it works
 
-The tree lives entirely in git config: no external files, no commit labels, no hooks. Each
-branch records its edge and fork point, and the tree's single remote lives on the root:
+The tree lives entirely in git config: no external files, no commit labels, no hooks. Each branch records its edge and fork point, and the tree's single remote lives on the root:
 
 ```
 git config branch.<name>.tree-parent-branch <parent-branch>   # which branch it stacks on
 git config branch.<name>.tree-fork-commit   <commit>          # where it forks from that parent
-git config branch.<root>.remote             <remote>          # the tree's one remote (on the root)
+git config branch.<root>.remote             <remote>          # the tree's single remote (on the root)
 ```
 
-The two keys answer two questions: `tree-parent-branch` is *which branch this one stacks
-on*, and `tree-fork-commit` is *where it forked from that parent* (the parent tip it was last
-rebased onto, set on `branch`/`attach`/`split` and updated after every successful rebase;
-re-attaching to the same parent keeps it while it is still an ancestor of the branch and above
-their merge-base). The fork commit is what lets a rebase replay *only* the branch's own
-commits: once the parent moves ahead, `merge-base(parent, child)` drifts off the real fork
-point, so the stored commit is the only reliable boundary. That is what makes an interrupted
-propagate resumable and keeps a parent's reorder, split, or `git pull --rebase` from
-corrupting its descendants.
+`tree-parent-branch` records which branch this one stacks on, and `tree-fork-commit` records the parent tip it was last rebased onto (set on `branch`/`attach`/`split` and updated after every successful rebase). The fork commit lets a rebase replay *only* the branch's own commits: once the parent moves ahead, `merge-base(parent, child)` drifts off the real fork point, so the stored commit is the only reliable boundary. That keeps a parent's reorder, split, or `git pull --rebase` from corrupting its descendants and makes an interrupted propagate resumable.
 
-For details of what each subcommand does under the hood, see [AGENTS.md](AGENTS.md).
+Every branch in a tree has its own worktree. Multi-branch operations verify worktrees upfront, cascading rebases check submodule health and automatically stash and pop dirty worktrees, and worktree-creating commands initialize submodules automatically.
 
-## Worktrees
+## Links
 
-All branches in the tree must have linked worktrees. Operations that touch multiple branches (propagate, rebase, push) verify this upfront and abort with an error listing any branches missing worktrees. Dirty worktrees are automatically stashed/popped during rebase.
-
-## Submodules
-
-`git tree branch` and `git tree split` automatically run `git submodule update --init --recursive` after creating a worktree (skip with `--no-submodule-init`); `rebuild` always does, since repairing submodule state is its purpose. This matters because `git worktree add` itself never populates submodules, so a worktree left uninitialized is one that a later `reset --hard` can fail partway through.
-
-`propagate` and `rebase` check submodule health before starting: if a worktree's submodule `.git` state is corrupted, they abort with a message pointing to `git tree rebuild`. `split --child` additionally refuses when the worktree it is about to rewind has an *uninitialized* submodule and `submodule.recurse` is set, since that combination makes `git reset --hard` recurse into it and abort with the index and working tree already partly rewritten; the refusal names the `git submodule update` to run. With `submodule.recurse` unset the rewind succeeds and merely leaves submodules stale, which git-tree does not block.
-
-## Development
-
-```sh
-uv sync
-uv run pytest tests/ -q
-uv run ruff check . --fix
-uv run ruff format .
-uv run ty check git_tree/
-```
-
-## Agent mode (`--json`)
-
-git-tree can be driven by an AI agent or any script. Pass `--json` in any position (`git tree --json <cmd>` or `git tree <cmd> --json`) to get **exactly one JSON object** on stdout, with every diagnostic on stderr; it also implies `--no-input`, so it never prompts. The full contract (the envelope shape, `error.kind` values, exit codes, and the `git tree --json` forest query) is documented for agents in [AGENTS.md](AGENTS.md).
-
+Design principles: [docs/north-star.md](docs/north-star.md). Architecture: [docs/architecture.md](docs/architecture.md). Contributor guide: [AGENTS.md](AGENTS.md).
