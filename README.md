@@ -19,7 +19,7 @@ Amend the kernel on `fused-rmsnorm-kernel` and `git tree propagate` rebases `rms
 
 git-tree also grows and reshapes the tree: create a child branch, split one branch into two, attach or detach a subtree, or rehome a stack whose base merged upstream. See [Examples](#examples) for what each command does to the structure.
 
-By design git-tree is a **light wrapper around plain git**: it automates the bookkeeping of a cascading rebase and nothing more. Every non-trivial git command it runs is echoed with its output, so you always see what it did and can drop back to plain git at any point. Because it rewrites history, it's meant for stacks you own and force-push, not shared branches.
+By design git-tree is a **light wrapper around plain git**: it automates the bookkeeping of a cascading rebase and nothing more. Every non-trivial git command it runs is echoed to stderr with its output, so you always see what it did and can drop back to plain git at any point. Because it rewrites history, it's meant for stacks you own and force-push, not shared branches.
 
 ## Install
 
@@ -45,7 +45,7 @@ Run `git tree -h` for the full command list and JSON contract, and `git tree <cm
 - **Inspect**: `git tree` shows branch status across the tree; `log` shows a `git log` graph for the tree.
 - **Shape**: `branch` creates or adopts a child branch with a worktree; `split` splits the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
 - **Cascade and push**: `propagate` cascades a branch's changes to its descendants (and resumes after a conflict); `rebase` reparents a branch onto a new base, rebases it there, and cascades; `push` force-pushes a branch and its descendants with lease checks.
-- **Tooling**: `skills`, `manpage`, and `completions` handle bundled agent skills, the man page, and shell completions. Scripts and AI agents can pass `--json` for one JSON object on stdout with diagnostics on stderr.
+- **Tooling**: `skills`, `manpage`, and `completions` handle bundled agent skills, the man page, and shell completions. Diagnostics (echoed git commands, previews, prompts, warnings, errors) always go to stderr; scripts and AI agents can pass `--json` for one JSON object on stdout.
 
 > [!WARNING]
 > These commands touch more than the current branch:

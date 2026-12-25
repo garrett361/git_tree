@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 from git_tree._display import _hydrate, _tree_json, format_tree
 from git_tree._git import git
-from git_tree._graph import discover, root_of, roots
+from git_tree._graph import discover, root_of, roots, warn_graph_diagnostics
 
 if TYPE_CHECKING:
     import argparse
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
 
 def cmd_tree(args: argparse.Namespace) -> dict | None:
     graph = discover()
+    warn_graph_diagnostics(graph)
     if args.json:
         _hydrate(graph, list(graph.branches))
         # Always the full forest, regardless of current branch or --all: an agent querying
@@ -40,6 +42,9 @@ def cmd_tree(args: argparse.Namespace) -> dict | None:
         blocks = [format_tree(graph, root=r, current=current, show_counts=True) for r in to_show]
         print("\n\n".join(blocks))
     elif not all_roots:
-        print("  (no tree-branches registered — use `git tree attach` or `git tree branch`)")
+        print(
+            "  (no tree-branches registered — use `git tree attach` or `git tree branch`)",
+            file=sys.stderr,
+        )
     else:
-        print("Not on a tree-branch. Use `git tree --all` to see all trees.")
+        print("Not on a tree-branch. Use `git tree --all` to see all trees.", file=sys.stderr)

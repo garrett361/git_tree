@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
@@ -15,7 +16,7 @@ from git_tree._git import (
     git_echo_ok,
     git_ok,
 )
-from git_tree._graph import discover
+from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _require_worktrees
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -51,6 +52,7 @@ def cmd_branch(args: argparse.Namespace) -> None:
     if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{parent}"):
         raise TreeError(f"No such branch: {parent}", code=4)
     graph = discover()
+    warn_graph_diagnostics(graph)
     _require_worktrees([parent], graph)
 
     if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{name}"):
@@ -61,7 +63,7 @@ def cmd_branch(args: argparse.Namespace) -> None:
         _set_fork_commit(name, git("rev-parse", parent))
         if not args.no_submodule_init:
             _init_submodules_or_warn(path)
-        print(f"Created branch {name} with worktree at {path} (parent: {parent})")
+        print(f"Created branch {name} with worktree at {path} (parent: {parent})", file=sys.stderr)
         return
 
     # Existing branch: adopt it into the tree under parent and give it a worktree.
@@ -84,4 +86,7 @@ def cmd_branch(args: argparse.Namespace) -> None:
     _register_child(name, parent, fork=base)
     if not args.no_submodule_init:
         _init_submodules_or_warn(path)
-    print(f"Adopted existing branch {name} with worktree at {path} (parent: {parent})")
+    print(
+        f"Adopted existing branch {name} with worktree at {path} (parent: {parent})",
+        file=sys.stderr,
+    )

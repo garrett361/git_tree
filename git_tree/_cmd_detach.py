@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 from git_tree._display import format_tree
@@ -12,7 +13,7 @@ from git_tree._git import (
     _unset_tree_config,
     current_branch,
 )
-from git_tree._graph import discover, root_of, roots
+from git_tree._graph import discover, root_of, roots, warn_graph_diagnostics
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -43,12 +44,13 @@ def cmd_detach(args: argparse.Namespace) -> None:
     # detach is the recovery path for hand-edited cyclic config; discover() prunes cycles and
     # returns a usable graph, so the normal child lookup and subtree preview work here too.
     graph = discover()
+    warn_graph_diagnostics(graph)
     children = graph.children_of.get(branch, [])
 
-    print(f"Detaching {branch} from {parent}.")
+    print(f"Detaching {branch} from {parent}.", file=sys.stderr)
     if children:
-        print(f"{branch} has children — they will form a separate tree:")
-        print(format_tree(graph, root=branch))
+        print(f"{branch} has children — they will form a separate tree:", file=sys.stderr)
+        print(format_tree(graph, root=branch, stream=sys.stderr), file=sys.stderr)
 
     if not _proceed(args, "Proceed?"):
         return
@@ -60,11 +62,14 @@ def cmd_detach(args: argparse.Namespace) -> None:
     if children:
         _carry_remote_to_root(root_of(graph, branch), branch)
     _unset_tree_config(branch)
-    print(f"Detached {branch} (was child of {parent})")
+    print(f"Detached {branch} (was child of {parent})", file=sys.stderr)
 
     if children:
         graph = discover()
         other_roots = [r for r in roots(graph) if r != branch]
         if other_roots:
-            print("\nRemaining tree(s):")
-            print("\n\n".join(format_tree(graph, root=r) for r in other_roots))
+            print("\nRemaining tree(s):", file=sys.stderr)
+            print(
+                "\n\n".join(format_tree(graph, root=r, stream=sys.stderr) for r in other_roots),
+                file=sys.stderr,
+            )

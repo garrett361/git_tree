@@ -76,7 +76,7 @@ def _add_split_worktree(worktree_path: str, name: str, *, init_submodules: bool 
     if not worktree_path:
         return
     if git_echo_ok("worktree", "add", worktree_path, name):
-        print(f"Created worktree at {worktree_path}")
+        print(f"Created worktree at {worktree_path}", file=sys.stderr)
         if init_submodules:
             _init_submodules_or_warn(worktree_path)
     else:
@@ -180,11 +180,11 @@ def _split_child(
     kept_range = f"{old_fork}..{commit_hash}" if old_fork is not None else commit_hash
     kept = git_lines("log", "--oneline", kept_range)
     moved = git_lines("log", "--oneline", f"{commit_hash}..{old_head}")
-    print("\nSplit complete:")
-    print(f"  {branch} ({len(kept)} commits) → keeps the work up to the split")
-    print(f"  {new_name} ({len(moved)} commits) → new child branch")
+    print("\nSplit complete:", file=sys.stderr)
+    print(f"  {branch} ({len(kept)} commits) → keeps the work up to the split", file=sys.stderr)
+    print(f"  {new_name} ({len(moved)} commits) → new child branch", file=sys.stderr)
     if children:
-        print(f"  reparented onto {new_name}: {', '.join(children)}")
+        print(f"  reparented onto {new_name}: {', '.join(children)}", file=sys.stderr)
 
 
 def arguments(p: argparse.ArgumentParser) -> None:
@@ -290,6 +290,6 @@ def cmd_split(args: argparse.Namespace) -> None:
     split_range = f"{old_fork}..{commit_hash}" if old_fork is not None else commit_hash
     split_commits = git_lines("log", "--oneline", split_range)
     remaining = git_lines("log", "--oneline", f"{commit_hash}..HEAD")
-    print("\nSplit complete:")
-    print(f"  {parent_name} ({len(split_commits)} commits) → new parent branch")
-    print(f"  {branch} ({len(remaining)} commits) → now child of {parent_name}")
+    print("\nSplit complete:", file=sys.stderr)
+    print(f"  {parent_name} ({len(split_commits)} commits) → new parent branch", file=sys.stderr)
+    print(f"  {branch} ({len(remaining)} commits) → now child of {parent_name}", file=sys.stderr)

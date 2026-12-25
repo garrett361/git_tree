@@ -52,7 +52,9 @@ class TestRebuild:
         cmd_rebuild(self._ns("child"))
         assert wt.exists()
         assert (wt / "mysub" / ".git").exists()
-        assert "Initialize submodules" in capsys.readouterr().out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Initialize submodules" in captured.err
 
     def test_rebuild_rejects_non_tree_branch(self, repo: RepoHelper) -> None:
         with pytest.raises(TreeError) as exc:
@@ -85,9 +87,10 @@ class TestRebuild:
         cmd_rebuild(self._ns("child"))
         graph = discover()
         assert graph.parent_of["child"] == "main"
-        out = capsys.readouterr().out
-        assert "Recreate worktree" in out
-        assert "Initialize submodules" not in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Recreate worktree" in captured.err
+        assert "Initialize submodules" not in captured.err
 
     def test_rebuild_points_to_recovery_for_deleted_worktree_dir(
         self, repo: RepoHelper, tmp_path
@@ -191,7 +194,9 @@ class TestRemoveSubmodule:
         cmd_remove(self._ns(force=True))
 
         assert not wt.exists()
-        assert "will destroy uncommitted changes" in capsys.readouterr().out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "will destroy uncommitted changes" in captured.err
 
     def test_refuses_when_cwd_inside_worktree(self, repo, tmp_path, monkeypatch) -> None:
         # A mid-rebase worktree is detached (so the name-based "branch you're on" guard won't
@@ -879,7 +884,9 @@ class TestSubmoduleInitFailure:
             cmd_rebuild(cli_args(branch="child", yes=True, force=True))
         assert exc.value.code == 4
         assert "submodule init failed" in exc.value.message
-        assert "is healthy" not in capsys.readouterr().out  # never claims health it didn't verify
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "is healthy" not in captured.err  # never claims health it didn't verify
         assert wt.exists()  # the worktree was still recreated
 
     def test_branch_warns_but_succeeds_when_submodule_init_fails(
@@ -891,8 +898,9 @@ class TestSubmoduleInitFailure:
         wt_path = str(tmp_path / "wt-child")
         cmd_branch(cli_args(command="branch", name="child", path=wt_path))
         captured = capsys.readouterr()
+        assert captured.out == ""
         assert "Warning: submodule init did not complete" in captured.err
-        assert "Created branch child" in captured.out  # branch creation still succeeded
+        assert "Created branch child" in captured.err  # branch creation still succeeded
         assert Path(wt_path).exists()
 
 

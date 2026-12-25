@@ -26,7 +26,13 @@ from git_tree._git import (
     git_lines,
     git_ok,
 )
-from git_tree._graph import _get_fork_commit, _resolve_fork_arg, discover, root_of
+from git_tree._graph import (
+    _get_fork_commit,
+    _resolve_fork_arg,
+    discover,
+    root_of,
+    warn_graph_diagnostics,
+)
 from git_tree._guards import (
     _mid_rebase_branches,
     _require_clean_state,
@@ -100,6 +106,7 @@ def cmd_rebase(args: argparse.Namespace) -> None:
             raise
     target: str = args.target
     graph = discover()
+    warn_graph_diagnostics(graph)
     resume_cmd = _resume_cmd(branch)
     if args.no_descendants:
         resume_cmd = [*resume_cmd, "--no-descendants"]
@@ -193,25 +200,28 @@ def cmd_rebase(args: argparse.Namespace) -> None:
             checked += descendants
         _require_fresh_forks(checked, graph, rebase_onto=(branch, target))
 
-    print(f"Rebasing onto {target}:")
-    print(f"  {branch}  [{commit_count} commits]  (old parent: {old_parent})")
+    print(f"Rebasing onto {target}:", file=sys.stderr)
+    print(f"  {branch}  [{commit_count} commits]  (old parent: {old_parent})", file=sys.stderr)
 
     if descendants:
-        print()
+        print(file=sys.stderr)
         if args.no_descendants:
-            print("Will NOT propagate to (--no-descendants):")
+            print("Will NOT propagate to (--no-descendants):", file=sys.stderr)
         else:
-            print("Will propagate to:")
+            print("Will propagate to:", file=sys.stderr)
         for line in _subtree_lines(graph, branch):
-            print(f"  {line}")
+            print(f"  {line}", file=sys.stderr)
 
     if siblings:
-        print()
-        print(f"Warning: these branches also have {old_parent} as parent (will NOT be updated):")
+        print(file=sys.stderr)
+        print(
+            f"Warning: these branches also have {old_parent} as parent (will NOT be updated):",
+            file=sys.stderr,
+        )
         for s in siblings:
-            print(f"  {s}")
+            print(f"  {s}", file=sys.stderr)
 
-    print()
+    print(file=sys.stderr)
     if args.dry_run or not _proceed(args, "Proceed?"):
         return
 
@@ -234,9 +244,9 @@ def cmd_rebase(args: argparse.Namespace) -> None:
             f"with: cd {info.worktree} && git stash apply {r.unpopped_stash}",
             file=sys.stderr,
         )
-    print(f"Rebased {branch} onto {target}")
+    print(f"Rebased {branch} onto {target}", file=sys.stderr)
 
     if descendants and not args.no_descendants:
-        print()
-        print("Cascading to descendants...")
+        print(file=sys.stderr)
+        print("Cascading to descendants...", file=sys.stderr)
         _propagate_descendants(branch, graph, auto_rerere=auto_rerere, resume_cmd=resume_cmd)

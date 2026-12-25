@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,7 +14,7 @@ from git_tree._git import (
     _unset_tree_config,
     current_branch,
 )
-from git_tree._graph import discover
+from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _remove_blocking_dirt
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
@@ -51,6 +52,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
     destroys the uncommitted work, including inside submodules and git-ignored files).
     """
     graph = discover()
+    warn_graph_diagnostics(graph)
     try:
         cur: str | None = current_branch()
     except TreeError:
@@ -158,20 +160,29 @@ def cmd_remove(args: argparse.Namespace) -> None:
         )
         raise TreeError("\n".join(lines), code=4, branches=dirty)
 
-    print(f"Removing worktrees and unregistering {target} + its subtree (branch refs kept):")
-    print(format_tree(graph, root=target))
+    print(
+        f"Removing worktrees and unregistering {target} + its subtree (branch refs kept):",
+        file=sys.stderr,
+    )
+    print(format_tree(graph, root=target, stream=sys.stderr), file=sys.stderr)
     # Said on every path, not just --force: `git status` never reports ignored files, so they are
     # deleted without ever having been counted as dirt. `.env` files and venvs live here.
-    print("\nThis deletes each worktree directory, git-ignored files included.")
+    print("\nThis deletes each worktree directory, git-ignored files included.", file=sys.stderr)
     if dirty:  # implies force
-        print("\nWarning: --force will destroy uncommitted changes (and any git-ignored files) in:")
+        print(
+            "\nWarning: --force will destroy uncommitted changes (and any git-ignored files) in:",
+            file=sys.stderr,
+        )
         for b in dirty:
-            print(f"  {b}  ({graph.branches[b].worktree})")
+            print(f"  {b}  ({graph.branches[b].worktree})", file=sys.stderr)
     if mid_rebase:  # implies force
-        print("\nWarning: --force will discard the rebase in progress in:")
+        print(
+            "\nWarning: --force will discard the rebase in progress in:",
+            file=sys.stderr,
+        )
         for b in mid_rebase:
-            print(f"  {b}  ({graph.branches[b].worktree})")
-    print()
+            print(f"  {b}  ({graph.branches[b].worktree})", file=sys.stderr)
+    print(file=sys.stderr)
     if args.dry_run:
         return
     if not _proceed(args, "Remove these worktrees and detach the branches?"):
@@ -208,5 +219,6 @@ def cmd_remove(args: argparse.Namespace) -> None:
 
     print(
         f"\nDetached {len(subtree)} branch(es) from the tree; "
-        f"removed {removed_worktrees} worktree(s). Branch refs kept."
+        f"removed {removed_worktrees} worktree(s). Branch refs kept.",
+        file=sys.stderr,
     )

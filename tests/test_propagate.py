@@ -84,8 +84,9 @@ class TestPropagate:
         repo.worktree("leaf", str(tmp_path / "wt-leaf"))
         monkeypatch.setattr("builtins.input", lambda _: "y")
         cmd_propagate(_ns(branch="leaf"))
-        out = capsys.readouterr().out
-        assert "No descendants" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "No descendants" in captured.err
 
     def test_conflict_stops_and_exits(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.commit("shared.txt", "original", "base")
@@ -174,9 +175,10 @@ class TestPropagate:
         cmd_propagate(_ns(dry_run=True, yes=True))
 
         assert repo.git("rev-parse", "b") == b_tip_before
-        out = capsys.readouterr().out
-        assert "Propagating from" in out
-        assert "[2 new]" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Propagating from" in captured.err
+        assert "[2 new]" in captured.err
 
     def test_preview_no_count_when_up_to_date(self, repo: RepoHelper, capsys, tmp_path) -> None:
         repo.branch("b", parent="main")
@@ -188,8 +190,9 @@ class TestPropagate:
         repo.checkout("main")
         cmd_propagate(_ns(dry_run=True))
 
-        out = capsys.readouterr().out
-        assert "[" not in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "[" not in captured.err
 
     def test_equivalent_cherry_picked_patches_skipped(
         self, repo: RepoHelper, monkeypatch, tmp_path
@@ -242,10 +245,11 @@ class TestPropagateRerere:
         monkeypatch.setattr("builtins.input", lambda _: "y")
         cmd_propagate(_ns())
 
-        out = capsys.readouterr().out
-        assert "rerere" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "rerere" in captured.err
         # The side-effecting rerere staging is echoed, not run silently (transparency goal).
-        assert "+ git add -u" in out
+        assert f"+ git -C {wt_b} add -u" in captured.err
         b_log = repo.git("log", "--oneline", "b")
         assert "main modifies shared" in b_log
 
@@ -307,8 +311,9 @@ class TestPropagateRerere:
         monkeypatch.setattr("builtins.input", lambda _: "y")
         cmd_propagate(_ns())
 
-        out = capsys.readouterr().out
-        assert "rerere" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "rerere" in captured.err
         assert "resolved" in repo.git("show", "b:f1.txt")
 
     def test_auto_rerere_disabled_with_flag(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
@@ -570,11 +575,12 @@ class TestStashPopConflict:
         monkeypatch.setattr("builtins.input", lambda _: "y")
         cmd_propagate(_ns())  # must NOT raise: a pop conflict is non-fatal
 
-        out = capsys.readouterr().out
-        assert "stash pop conflict" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "stash pop conflict" in captured.err
         # Name where the work is: the worktree, and the stash by SHA (`refs/stash` is shared
         # across worktrees, so `stash@{0}` may be someone else's entry by the time it is read).
-        assert f"cd {wt_b} && git stash apply {repo.git('rev-parse', 'refs/stash')}" in out
+        assert f"cd {wt_b} && git stash apply {repo.git('rev-parse', 'refs/stash')}" in captured.err
         # The rebase itself succeeded: b's ref moved onto main's new tip.
         assert repo.git("rev-parse", "b") == repo.git("rev-parse", "main")
         # The failed pop left the collision in the worktree for the user to resolve.
@@ -1054,6 +1060,7 @@ class TestPropagateNoDescendants:
 
         cmd_propagate(_ns(branch="dev1", no_descendants=True))
 
-        out = capsys.readouterr().out
-        assert "not mid-rebase" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "not mid-rebase" in captured.err
         assert repo.git("rev-parse", "dev1") == dev1_before

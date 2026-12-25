@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
@@ -12,11 +13,13 @@ if TYPE_CHECKING:
 
 
 def _prompt(message: str) -> str | None:
-    """input() returning the stripped reply, or None on EOF/Ctrl-C (echoing a newline)."""
+    """Write `message` to stderr and return the stripped reply, or None on EOF/Ctrl-C."""
+    sys.stderr.write(message)
+    sys.stderr.flush()
     try:
-        return input(message).strip()
+        return input("").strip()
     except (EOFError, KeyboardInterrupt):
-        print()
+        print(file=sys.stderr)
         return None
 
 
@@ -67,12 +70,11 @@ def fzf_select(items: list[str], *, prompt: str = "> ", header: str | None = Non
 
 def _fallback_select(items: list[str]) -> list[str]:
     """Numbered-list picker for when fzf isn't installed. One choice, or empty."""
-    print("Select:")
+    print("Select:", file=sys.stderr)
     for i, item in enumerate(items, 1):
-        print(f"  {i}. {item}")
-    try:
-        response = input("> ").strip()
-    except (EOFError, KeyboardInterrupt):
+        print(f"  {i}. {item}", file=sys.stderr)
+    response = _prompt("> ")
+    if response is None:
         return []
     if response.isdigit() and 0 <= (idx := int(response) - 1) < len(items):
         return [items[idx]]

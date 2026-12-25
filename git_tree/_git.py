@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import configparser
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
+
+if TYPE_CHECKING:
+    from typing import TextIO
 
 
 class Color(StrEnum):
@@ -20,14 +25,22 @@ class Color(StrEnum):
     DIM = "2"
 
 
-def _use_color() -> bool:
-    if os.environ.get("NO_COLOR"):
+_COLOR_DISABLED = False
+
+
+def _set_color_disabled(disabled: bool) -> None:
+    global _COLOR_DISABLED
+    _COLOR_DISABLED = disabled
+
+
+def _use_color(stream: TextIO | None = None) -> bool:
+    if _COLOR_DISABLED or os.environ.get("NO_COLOR"):
         return False
-    return sys.stdout.isatty()
+    return (sys.stdout if stream is None else stream).isatty()
 
 
-def _color(text: str, code: Color) -> str:
-    if not _use_color():
+def _color(text: str, code: Color, *, stream: TextIO | None = None) -> str:
+    if not _use_color(stream):
         return text
     return f"\033[{code}m{text}\033[0m"
 
@@ -66,15 +79,12 @@ def git_ok(*args: str, cwd: Path | str | None = None) -> bool:
 def git_echo(
     *args: str, cwd: Path | str | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run a side-effecting git command, echoing the invocation and reprinting its output.
-
-    Captures (rather than streams) so callers keep stdout/stderr for logic and so the
-    output is visible the same way regardless of TTY. Returns the completed process.
-    """
-    print(_color(f"+ git {' '.join(args)}", Color.DIM))
+    """Run a side-effecting git command, echoing the invocation and its output to stderr."""
+    cmd = ["git", *(["-C", str(cwd)] if cwd is not None else []), *args]
+    print(_color(f"+ {shlex.join(cmd)}", Color.DIM, stream=sys.stderr), file=sys.stderr)
     result = _run("git", *args, check=False, cwd=cwd, env=env)
     if result.stdout:
-        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
+        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n", file=sys.stderr)
     if result.stderr:
         print(result.stderr, end="" if result.stderr.endswith("\n") else "\n", file=sys.stderr)
     return result
@@ -272,7 +282,7 @@ def _carry_remote_to_root(old_root: str, new_root: str) -> None:
     if not old_remote or _branch_remote(new_root):
         return
     _set_branch_remote(new_root, old_remote)
-    print(f"Carried tree remote '{old_remote}' to new root '{new_root}'.")
+    print(f"Carried tree remote '{old_remote}' to new root '{new_root}'.", file=sys.stderr)
 
 
 def _all_branch_config() -> dict[str, dict[str, str]]:

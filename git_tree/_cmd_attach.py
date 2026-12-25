@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
@@ -86,8 +87,8 @@ def cmd_attach(args: argparse.Namespace) -> None:
                 kept_fork = recorded
         _register_child(branch, parent, fork=kept_fork)
         kept_note = f" (kept fork {kept_fork[:9]})" if kept_fork else ""
-        print(f"Attached {branch} to {parent}{kept_note}")
+        print(f"Attached {branch} to {parent}{kept_note}", file=sys.stderr)
         return
     fork = _resolve_fork_arg(branch, args.fork)
     _register_child(branch, parent, fork=fork, warn_if_not_descendant=False)
-    print(f"Attached {branch} to {parent} (fork {fork[:9]})")
+    print(f"Attached {branch} to {parent} (fork {fork[:9]})", file=sys.stderr)

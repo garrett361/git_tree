@@ -35,14 +35,17 @@ class TestInstall:
             assert dest.is_symlink()
             assert dest.resolve() == source.resolve()
             assert (dest / "SKILL.md").is_file()
-        assert "Installed" in capsys.readouterr().out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Installed" in captured.err
 
     def test_reinstall_is_idempotent(self, capsys, tmp_path) -> None:
         main(["skills", "--install", "--dir", str(tmp_path)])
         capsys.readouterr()
         main(["skills", "--install", "--dir", str(tmp_path)])
-        out = capsys.readouterr().out
-        assert "Updated" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Updated" in captured.err
         for source in _bundled_skills():
             assert (tmp_path / source.name).resolve() == source.resolve()
 

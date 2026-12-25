@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from git_tree._graph import discover
+from git_tree._graph import discover, warn_graph_diagnostics
 
 from .conftest import RepoHelper
 
@@ -32,6 +32,9 @@ class TestDiscover:
         assert "child" not in graph.parent_of
         assert "grandchild" not in graph.parent_of
         assert "grandchild" not in graph.branches
+        assert graph.orphans == [("grandchild", "child")]
+        assert capsys.readouterr().err == ""
+        warn_graph_diagnostics(graph)
         err = capsys.readouterr().err
         assert "grandchild" in err
         assert "child" in err

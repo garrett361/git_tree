@@ -129,8 +129,9 @@ class TestRebase:
         cmd_rebase(cli_args(command="rebase", target="main", dry_run=True, no_auto_rerere=False))
 
         assert repo.git("rev-parse", "feature") == head_before
-        out = capsys.readouterr().out
-        assert "Rebasing onto" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Rebasing onto" in captured.err
 
     def test_conflict_aborts(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.commit("shared.txt", "original", "base")
@@ -340,7 +341,9 @@ class TestRebase:
         # The actual symptom of the bug: push could not resolve a remote. Now it can.
         capsys.readouterr()
         cmd_push(cli_args(command="push", dry_run=True))
-        assert "Pushing to origin" in capsys.readouterr().out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Pushing to origin" in captured.err
 
         # main keeps its remote so the still-rooted sibling continues to resolve it.
         assert repo.git("config", "branch.main.remote") == "origin"

@@ -214,9 +214,9 @@ class TestStreamingResults:
         with pytest.raises(ConflictError):
             cmd_propagate(_prop_ns(yes=True))
 
-        out = capsys.readouterr().out
-        assert "Results:" in out
-        assert "  a:" in out  # a's completed result printed before b's conflict raised
+        err = capsys.readouterr().err
+        assert "Results:" in err
+        assert "  a:" in err  # a's completed result printed before b's conflict raised
 
 
 class TestManpage:
@@ -242,7 +242,9 @@ class TestManpage:
         dest = man_dir / "git-tree.1"
         assert dest.is_file()
         assert dest.read_text().startswith(".TH GIT-TREE 1\n")
-        assert str(dest) in capsys.readouterr().out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert str(dest) in captured.err
 
     def test_output_deterministic_across_columns(self, capsys, monkeypatch) -> None:
         # argparse wraps usage/options to COLUMNS; the man page must pin width so its content
@@ -372,7 +374,9 @@ class TestDryRun:
 
         assert wt_b.exists()  # worktree untouched
         assert repo.git("config", "branch.b.tree-parent-branch") == "main"  # config intact
-        assert "b" in capsys.readouterr().out  # preview shown
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "b" in captured.err  # preview shown
 
 
 def _required_positionals(subparser: argparse.ArgumentParser) -> list[str]:

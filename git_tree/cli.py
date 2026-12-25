@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import subprocess
 import sys
@@ -13,6 +12,7 @@ from typing import NoReturn
 
 from git_tree._cmd_tree import cmd_tree
 from git_tree._errors import ConflictError, ErrorKind, TreeError
+from git_tree._git import _set_color_disabled
 from git_tree._registry import COMMANDS
 from git_tree._render import _render_completions, _render_manpage, _set_completer
 
@@ -37,7 +37,7 @@ def cmd_manpage(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
     man_dir.mkdir(parents=True, exist_ok=True)
     dest = man_dir / "git-tree.1"
     dest.write_text(roff)
-    print(f"Installed man page to {dest}")
+    print(f"Installed man page to {dest}", file=sys.stderr)
 
 
 _EPILOG = """\
@@ -112,10 +112,10 @@ def _error_envelope(args: argparse.Namespace, err: TreeError) -> dict:
     return env
 
 
-def _render_error(args: argparse.Namespace, err: TreeError, out) -> NoReturn:
+def _render_error(args: argparse.Namespace, err: TreeError) -> NoReturn:
     print(err.message, file=sys.stderr)
     if args.json:
-        print(json.dumps(_error_envelope(args, err), indent=2), file=out)
+        print(json.dumps(_error_envelope(args, err), indent=2))
     raise SystemExit(err.code)
 
 
@@ -216,34 +216,23 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
     if args.command == "log":
         args.extra = unknown
 
-    # Single output edge. In agent mode all inline human/`git_echo` output is redirected to
-    # stderr (a stdlib context manager, restored on exit) so stdout carries exactly one JSON
-    # object, written after the handler returns. Errors render here too, in one place.
     agent = args.json
-    real_stdout = sys.stdout
+    _set_color_disabled(agent)
     try:
         if args.command == "manpage":
-            # Emits roff (or installs) to the real stdout; --json is not meaningful here.
             cmd_manpage(args, parser)
         elif args.command == "completions":
-            cmd_completions(args)  # shell script to real stdout; --json not meaningful
+            cmd_completions(args)
         elif args.command == "log" and agent:
             raise TreeError(
                 "`git tree log` has no JSON form; query state with `git tree --json`.", code=2
             )
         else:
-            # manpage/completions are handled above (pre-dispatch); every other subparser sets
-            # func, and the top-level default covers the no-subcommand case.
             handler = args.func
-            with contextlib.redirect_stdout(sys.stderr) if agent else contextlib.nullcontext():
-                # Queries return envelope data (cmd_tree's forest, cmd_skills' listing); mutations
-                # return None and stay bare, except cmd_push's non-re-derivable skip set.
-                data = handler(args)
+            data = handler(args)
             if agent:
-                print(json.dumps(_envelope(args, data), indent=2), file=real_stdout)
+                print(json.dumps(_envelope(args, data), indent=2))
     except subprocess.CalledProcessError as e:
-        # A bare git() (check=True) failed somewhere unexpected. Surface git's own command
-        # and stderr as a clean error instead of dumping a CalledProcessError traceback.
         cmd = " ".join(e.cmd) if isinstance(e.cmd, (list, tuple)) else str(e.cmd)
         stderr = (e.stderr or "").strip()
         _render_error(
@@ -252,12 +241,13 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
                 f"git command failed (exit {e.returncode}): {cmd}"
                 + (f"\n{stderr}" if stderr else "")
             ),
-            real_stdout,
         )
     except OSError as e:
-        _render_error(args, TreeError(str(e)), real_stdout)
+        _render_error(args, TreeError(str(e)))
     except TreeError as e:
-        _render_error(args, e, real_stdout)
+        _render_error(args, e)
+    finally:
+        _set_color_disabled(False)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 from git_tree._display import _subtree_lines
@@ -13,7 +14,7 @@ from git_tree._engine import (
 )
 from git_tree._errors import TreeError
 from git_tree._git import _has_active_rebase, current_branch
-from git_tree._graph import _get_fork_commit, discover
+from git_tree._graph import _get_fork_commit, discover, warn_graph_diagnostics
 from git_tree._guards import _require_fresh_forks, _require_ready
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
@@ -51,6 +52,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
 def cmd_propagate(args: argparse.Namespace) -> None:
     branch = args.branch or current_branch()
     graph = discover()
+    warn_graph_diagnostics(graph)
 
     descendants = graph.downstream_from(branch)
     resume_cmd = _resume_cmd(branch)
@@ -75,12 +77,12 @@ def cmd_propagate(args: argparse.Namespace) -> None:
         # A leaf left mid-rebase by `git tree rebase` still needs finishing; anything else about
         # descendants is out of scope for this call.
         if not named_mid:
-            print(f"{branch} is not mid-rebase; nothing to finish.")
+            print(f"{branch} is not mid-rebase; nothing to finish.", file=sys.stderr)
             return
     # A leaf left mid-rebase by `git tree rebase` still needs finishing, so don't take the
     # empty-subtree shortcut when `branch` itself is the stuck one.
     elif not descendants and not named_mid:
-        print("No descendants to propagate to.")
+        print("No descendants to propagate to.", file=sys.stderr)
         return
     else:
         _require_ready(descendants, graph, resume_cmd)
@@ -89,13 +91,13 @@ def cmd_propagate(args: argparse.Namespace) -> None:
         if not is_resume and not args.allow_stale_fork:
             _require_fresh_forks(descendants, graph)
 
-    print(f"Propagating from {branch}:")
+    print(f"Propagating from {branch}:", file=sys.stderr)
     if args.no_descendants:
-        print("  (descendants skipped: --no-descendants)")
+        print("  (descendants skipped: --no-descendants)", file=sys.stderr)
     else:
         for line in _subtree_lines(graph, branch, show_counts=True):
-            print(line)
-    print()
+            print(line, file=sys.stderr)
+    print(file=sys.stderr)
 
     if args.dry_run:
         return
@@ -105,7 +107,7 @@ def cmd_propagate(args: argparse.Namespace) -> None:
         return
     auto_rerere = _auto_rerere(args)
 
-    print()
+    print(file=sys.stderr)
     if named_mid:
         assert info is not None
         parent = graph.parent_of.get(branch)

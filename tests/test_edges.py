@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from git_tree._graph import discover, roots
+from git_tree._graph import discover, roots, warn_graph_diagnostics
 from git_tree.cli import main
 
 from .conftest import RepoHelper
@@ -66,7 +66,9 @@ class TestGitFailureSurfacesCleanly:
 
         main(["remove", "A", "--dry-run"])
 
-        assert capsys.readouterr().err == ""
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "fatal:" not in captured.err
 
 
 class TestCycles:
@@ -75,6 +77,9 @@ class TestCycles:
         repo.set_parent("a", "a")
 
         graph = discover()
+        assert capsys.readouterr().err == ""
+        assert graph.cycles == [["a"]]
+        warn_graph_diagnostics(graph)
         assert "cycle" in capsys.readouterr().err
         assert "a" not in graph.parent_of
         assert "a" not in graph.children_of
@@ -90,6 +95,8 @@ class TestCycles:
         repo.set_parent("c", "b")  # healthy external child of b
 
         graph = discover()
+        assert capsys.readouterr().err == ""
+        warn_graph_diagnostics(graph)
         assert "cycle" in capsys.readouterr().err
         assert graph.parent_of["c"] == "b"  # external child kept attached
         assert "a" not in graph.parent_of  # cyclic links dropped
@@ -104,6 +111,8 @@ class TestCycles:
         repo.set_parent("y", "x")
 
         graph = discover()
+        assert capsys.readouterr().err == ""
+        warn_graph_diagnostics(graph)
         assert "cycle" in capsys.readouterr().err
         # Healthy tree is intact and traversable.
         assert graph.parent_of["feat"] == "main"

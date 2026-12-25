@@ -11,8 +11,9 @@ from .conftest import RepoHelper, cli_args
 class TestFormatTree:
     def test_empty_repo_prints_registration_hint(self, repo: RepoHelper, capsys) -> None:
         cmd_tree(cli_args())
-        out = capsys.readouterr().out
-        assert "no tree-branches registered" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "no tree-branches registered" in captured.err
 
     def test_connectors_and_nesting(self, repo: RepoHelper) -> None:
         # main branches into a and b (siblings), and b continues to c. Connector glyphs
@@ -90,11 +91,12 @@ class TestCmdTreeForest:
         repo.checkout("main")  # main has no tree-parent and no children -> not a tree-branch
 
         cmd_tree(cli_args())
-        out = capsys.readouterr().out
+        captured = capsys.readouterr()
 
-        assert "Not on a tree-branch" in out
-        assert "--all" in out
-        assert "leaf" not in out
+        assert captured.out == ""
+        assert "Not on a tree-branch" in captured.err
+        assert "--all" in captured.err
+        assert "leaf" not in captured.err
 
     def test_all_flag_parses_via_cli(self, repo: RepoHelper, capsys) -> None:
         repo.branch("topic", parent="main")

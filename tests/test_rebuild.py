@@ -70,7 +70,7 @@ class TestRebuildMidRebase:
 
         cmd_rebuild(_ns("A", force=True))
 
-        assert "discard the rebase in progress" in capsys.readouterr().out
+        assert "discard the rebase in progress" in capsys.readouterr().err
 
 
 class TestRebuildDirtGate:
@@ -141,4 +141,4 @@ class TestRebuildIgnoredFiles:
         cmd_rebuild(_ns("child"))
 
         assert not (wt / ".env").exists()  # destroyed, as the plan should have said
-        assert "git-ignored" in capsys.readouterr().out
+        assert "git-ignored" in capsys.readouterr().err

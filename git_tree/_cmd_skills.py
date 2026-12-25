@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -100,10 +101,6 @@ def _install_or_list_skills(args: argparse.Namespace) -> dict | None:
     )
 
     if not args.install:
-        print("Bundled skills:")
-        for skill in skills:
-            print(f"  {skill.name}  ({skill})")
-        print("\nDestinations:")
         destinations = []
         for d in dirs:
             for skill in skills:
@@ -114,9 +111,15 @@ def _install_or_list_skills(args: argparse.Namespace) -> dict | None:
                     state = "occupied by another skill"
                 else:
                     state = "not installed"
-                print(f"  {dest}  [{state}]")
                 destinations.append({"skill": skill.name, "path": str(dest), "state": state})
-        print("\nInstall with: git tree skills --install")
+        if not args.json:
+            print("Bundled skills:")
+            for skill in skills:
+                print(f"  {skill.name}  ({skill})")
+            print("\nDestinations:")
+            for entry in destinations:
+                print(f"  {entry['path']}  [{entry['state']}]")
+            print("\nInstall with: git tree skills --install")
         # A query, so it carries the same state the display shows: this listing is how an agent
         # checks what `--install` (a bare mutation) did.
         return {"skills": [s.name for s in skills], "destinations": destinations}
@@ -146,7 +149,7 @@ def _install_or_list_skills(args: argparse.Namespace) -> dict | None:
             d.mkdir(parents=True, exist_ok=True)
             for skill in skills:
                 dest = d / skill.name
-                print(f"{_place_skill(skill, dest)} {skill.name} at {dest}")
+                print(f"{_place_skill(skill, dest)} {skill.name} at {dest}", file=sys.stderr)
                 placed.append(dest)
         except OSError as err:
             done = "\n".join(f"  {p}" for p in placed) or "  (none)"

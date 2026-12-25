@@ -150,7 +150,7 @@ class TestAttachForkCommit:
         cmd_attach(_ns(parent="main"))
 
         assert repo.git("config", "--get", "branch.b.tree-fork-commit") == m1
-        assert f"(kept fork {m1[:9]})" in capsys.readouterr().out
+        assert f"(kept fork {m1[:9]})" in capsys.readouterr().err
         fork = repo.git("config", "--get", "branch.b.tree-fork-commit")
         assert repo.git("log", "--oneline", f"{fork}..b").count("\n") == 0  # B1 alone
 
@@ -302,11 +302,11 @@ class TestDetach:
         assert graph.parent_of["topic"] == "main"
         assert roots(graph) == ["main", "mid"]
 
-        out = capsys.readouterr().out
-        assert "they will form a separate tree" in out
-        assert "leaf" in out
-        assert "Remaining tree(s):" in out
-        assert "topic" in out  # still under main
+        err = capsys.readouterr().err
+        assert "they will form a separate tree" in err
+        assert "leaf" in err
+        assert "Remaining tree(s):" in err
+        assert "topic" in err  # still under main
 
     def test_detach_breaks_manual_cycle(self, repo: RepoHelper, monkeypatch, capsys) -> None:
         # A hand-edited config can hold a cycle. discover() now warns and prunes the cyclic
@@ -321,8 +321,9 @@ class TestDetach:
         cmd_detach(_ns(branch="a"))
 
         captured = capsys.readouterr()
-        assert "cycle" in captured.err  # discover() warned about the cycle
-        assert "Detached a (was child of b)" in captured.out
+        assert captured.out == ""
+        assert "cycle" in captured.err
+        assert "Detached a (was child of b)" in captured.err
 
         assert self._branch_config(repo, "a").returncode != 0  # a's tree config is unset
         graph = discover()  # no longer raises; the cycle is broken

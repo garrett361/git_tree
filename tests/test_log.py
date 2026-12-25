@@ -64,14 +64,18 @@ class TestLog:
         with pytest.raises(SystemExit) as exc:
             cmd_log(argparse.Namespace(extra=[]))
         assert exc.value.code == 0
-        assert capsys.readouterr().out.strip() == "Not on a tree-branch."
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.strip() == "Not on a tree-branch."
 
         # A real branch with no tree config is likewise not a tree-branch.
         repo.git("checkout", "-b", "scratch")
         with pytest.raises(SystemExit) as exc:
             cmd_log(argparse.Namespace(extra=[]))
         assert exc.value.code == 0
-        assert capsys.readouterr().out.strip() == "Not on a tree-branch."
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.strip() == "Not on a tree-branch."
 
     def test_follows_current_branch_root(self, repo: RepoHelper, capture) -> None:
         # Two trees with non-overlapping messages. `release` forks before main's unique
@@ -99,8 +103,8 @@ class TestLog:
             cmd_log(argparse.Namespace(extra=[]))
         assert exc.value.code == 0
         captured = capsys.readouterr()
-        assert captured.out.strip() == "Not on a tree-branch."
-        assert captured.err == ""
+        assert captured.out == ""
+        assert captured.err.strip() == "Not on a tree-branch."
 
     def test_flags_without_separator(self, repo: RepoHelper, capture) -> None:
         """git tree log --graph should work without requiring '--'."""

@@ -92,7 +92,8 @@ class TestPush:
         cmd_push(_ns())
 
         captured = capsys.readouterr()
-        assert "+ git push --force-with-lease -u origin feature" in captured.out
+        assert captured.out == ""
+        assert "+ git push --force-with-lease -u origin feature" in captured.err
         # git prints the ref update on stderr; it must reach the user, not be swallowed.
         assert "feature -> feature" in captured.err
 
@@ -114,9 +115,10 @@ class TestPush:
         monkeypatch.setattr("builtins.input", lambda _: "y")
         cmd_push(_ns())
 
-        out = capsys.readouterr().out
-        assert "base  (new)" in out
-        assert "child  [1 ahead]" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "base  (new)" in captured.err
+        assert "child  [1 ahead]" in captured.err
         remote = repo.git("ls-remote", "--heads", str(repo.origin))
         assert "refs/heads/base" in remote
 
@@ -166,8 +168,9 @@ class TestPush:
         monkeypatch.chdir(wt)
         cmd_push(_ns(dry_run=True))  # dry-run: prints the preview, no actual push
 
-        out = capsys.readouterr().out
-        assert "Pushing to origin (--force-with-lease):" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Pushing to origin (--force-with-lease):" in captured.err
         remote_branches = repo.git("ls-remote", "--heads", str(repo.origin))
         assert "refs/heads/feature" not in remote_branches  # dry-run pushed nothing
 
@@ -222,10 +225,11 @@ class TestPush:
         assert exc.value.branches == ["a"]  # only the branch that actually failed
 
         captured = capsys.readouterr()
-        assert "a: FAILED" in captured.out
-        assert "skipped" in captured.out  # b not pushed because its base (a) failed
+        assert captured.out == ""
+        assert "a: FAILED" in captured.err
+        assert "skipped" in captured.err  # b not pushed because its base (a) failed
         # The failing push is echoed and git's rejection reason is shown, not swallowed.
-        assert "+ git push --force-with-lease -u origin a" in captured.out
+        assert "+ git push --force-with-lease -u origin a" in captured.err
         assert "remote rejected" in captured.err
 
         remote = repo.git("ls-remote", "--heads", str(repo.origin))
@@ -264,9 +268,10 @@ class TestPush:
         monkeypatch.setattr("builtins.input", lambda _: "y")
         cmd_push(_ns())
 
-        out = capsys.readouterr().out
-        assert "stale" in out.lower()  # b
-        assert "skipped" in out  # c: base (b) is stale, not on remote
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "stale" in captured.err.lower()  # b
+        assert "skipped" in captured.err  # c: base (b) is stale, not on remote
 
         remote = repo.git("ls-remote", "--heads", str(repo.origin))
         assert "refs/heads/a" in remote  # a (top) still pushes

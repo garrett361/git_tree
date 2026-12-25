@@ -85,7 +85,9 @@ class TestRemove:
         assert "A" not in graph.parent_of and "B" not in graph.parent_of
 
         # Child's worktree is removed before the parent's.
-        removes = [ln for ln in capsys.readouterr().out.splitlines() if "git worktree remove" in ln]
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        removes = [ln for ln in captured.err.splitlines() if "git worktree remove" in ln]
         assert len(removes) == 2
         assert "wt-B" in removes[0]
         assert "wt-A" in removes[1]
@@ -249,9 +251,10 @@ class TestRemoveMidRebase:
         wt = stopped_rebase(repo, tmp_path)
         cmd_remove(cli_args(branch="A", yes=True, force=True, dry_run=True))
 
-        out = capsys.readouterr().out
-        assert "will discard the rebase in progress" in out
-        assert "A" in out and str(wt) in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "will discard the rebase in progress" in captured.err
+        assert "A" in captured.err and str(wt) in captured.err
         assert _has_active_rebase(wt)  # --dry-run destroyed nothing
 
 
@@ -267,7 +270,9 @@ class TestRemoveDisclosesIgnoredFiles:
 
         cmd_remove(cli_args(branch="A", yes=True, dry_run=True))
 
-        assert "git-ignored files included" in capsys.readouterr().out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "git-ignored files included" in captured.err
 
 
 class TestRemoveLockedWorktree:

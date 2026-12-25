@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
 from git_tree._git import current_branch, git, git_echo, git_lines, git_ok
-from git_tree._graph import _root_remote, discover
+from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
 from git_tree._guards import _require_worktrees
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
@@ -40,6 +41,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
     else:
         branch = current_branch()
     graph = discover()
+    warn_graph_diagnostics(graph)
 
     # Hard-error (unlike cmd_log's benign exit) so a stray `git tree push` on a plain
     # branch like `main` can never force-push it to the branch's own `branch.remote`.
@@ -101,17 +103,17 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
         if graph.parent_of.get(b) in blocked:
             blocked.add(b)
 
-    print(f"Pushing to {root_remote} (--force-with-lease):")
+    print(f"Pushing to {root_remote} (--force-with-lease):", file=sys.stderr)
     for b in push_set:
         if b in stale:
-            print(f"  {b}  (stale - run propagate first)")
+            print(f"  {b}  (stale - run propagate first)", file=sys.stderr)
         elif b in blocked:
-            print(f"  {b}  (skipped - ancestor not pushed)")
+            print(f"  {b}  (skipped - ancestor not pushed)", file=sys.stderr)
         elif b in new_roots:
-            print(f"  {b}  (new)")
+            print(f"  {b}  (new)", file=sys.stderr)
         else:
-            print(f"  {b}  [{ahead.get(b, 0)} ahead]")
-    print()
+            print(f"  {b}  [{ahead.get(b, 0)} ahead]", file=sys.stderr)
+    print(file=sys.stderr)
 
     if args.dry_run or not _proceed(args, "Proceed?"):
         return
@@ -137,10 +139,10 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
                 lease_rejected = True  # the lease caught a remote that moved under us
             results.append((b, "FAILED"))
 
-    print()
-    print("Results:")
+    print(file=sys.stderr)
+    print("Results:", file=sys.stderr)
     for name, status in results:
-        print(f"  {name}: {status}")
+        print(f"  {name}: {status}", file=sys.stderr)
 
     if failed:
         # A push that fails must not exit 0 (latent bug). A lease rejection means the remote

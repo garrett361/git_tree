@@ -17,7 +17,7 @@ from git_tree._git import (
     git_echo_ok,
     git_ok,
 )
-from git_tree._graph import discover
+from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _remove_blocking_dirt
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
@@ -65,6 +65,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
 def cmd_rebuild(args: argparse.Namespace) -> None:
     """Rebuild a corrupted worktree from the branch tip, preserving branch ref and tree config."""
     graph = discover()
+    warn_graph_diagnostics(graph)
 
     target = args.branch
     if target is None:
@@ -171,10 +172,10 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     steps = ["Remove corrupted worktree", "Recreate worktree"]
     if has_submodules:
         steps.append("Initialize submodules")
-    print(f"Rebuilding {target} at {wt_path}:")
+    print(f"Rebuilding {target} at {wt_path}:", file=sys.stderr)
     for i, step in enumerate(steps, 1):
-        print(f"  {i}. {step}")
-    print()
+        print(f"  {i}. {step}", file=sys.stderr)
+    print(file=sys.stderr)
     if not _proceed(args, "Proceed?"):
         return
 
@@ -189,4 +190,4 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
             f"above). Fix the submodule issue, then re-run `git tree rebuild {target}`.",
             code=4,
         )
-    print(f"\nRebuilt {target}: worktree at {wt_path} is healthy.")
+    print(f"\nRebuilt {target}: worktree at {wt_path} is healthy.", file=sys.stderr)

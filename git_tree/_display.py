@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from git_tree._git import (
     Color,
@@ -22,6 +24,9 @@ from git_tree._graph import (
     _stale_fork_boundary,
     roots,
 )
+
+if TYPE_CHECKING:
+    from typing import TextIO
 
 BOX_PIPE = "│"
 BOX_TEE = "├──"
@@ -44,7 +49,13 @@ def _ahead_behind(branch: str, remote: str | None, worktree: Path) -> tuple[int,
     return None
 
 
-def _git_status_summary(branch: str, info: BranchInfo, remote: str | None) -> str:
+def _git_status_summary(
+    branch: str,
+    info: BranchInfo,
+    remote: str | None,
+    *,
+    stream: TextIO | None = None,
+) -> str:
     worktree = info.worktree
     if not worktree:
         return ""
@@ -54,21 +65,21 @@ def _git_status_summary(branch: str, info: BranchInfo, remote: str | None) -> st
     snap = info.snapshot
     status = snap.status if snap else _worktree_status(worktree)
     if status.conflicted:
-        parts.append(_color(f"✘{status.conflicted}", Color.RED))
+        parts.append(_color(f"✘{status.conflicted}", Color.RED, stream=stream))
     if status.staged:
-        parts.append(_color(f"+{status.staged}", Color.GREEN))
+        parts.append(_color(f"+{status.staged}", Color.GREEN, stream=stream))
     if status.modified:
-        parts.append(_color(f"!{status.modified}", Color.RED))
+        parts.append(_color(f"!{status.modified}", Color.RED, stream=stream))
     if status.untracked:
-        parts.append(_color(f"?{status.untracked}", Color.RED))
+        parts.append(_color(f"?{status.untracked}", Color.RED, stream=stream))
 
     ab = snap.ahead_behind if snap else _ahead_behind(branch, remote, worktree)
     if ab:
         ahead, behind = ab
         if ahead:
-            parts.append(_color(f"⇡{ahead}", Color.GREEN))
+            parts.append(_color(f"⇡{ahead}", Color.GREEN, stream=stream))
         if behind:
-            parts.append(_color(f"⇣{behind}", Color.RED))
+            parts.append(_color(f"⇣{behind}", Color.RED, stream=stream))
 
     if not parts:
         return ""
@@ -96,6 +107,8 @@ def format_tree(
     root: str,
     show_counts: bool = False,
     current: str | None = None,
+    *,
+    stream: TextIO | None = None,
 ) -> str:
     marker = "* " if current == root else ""
     lines: list[str] = [f"{marker}{root}"]
@@ -104,7 +117,14 @@ def format_tree(
     # `root` when rendering a mid-tree subtree, e.g. a propagate/rebase preview).
     _, tree_remote = _root_remote(graph, root)
     _format_subtree(
-        graph, children, "", lines, show_counts=show_counts, current=current, remote=tree_remote
+        graph,
+        children,
+        "",
+        lines,
+        show_counts=show_counts,
+        current=current,
+        remote=tree_remote,
+        stream=stream,
     )
     return "\n".join(lines)
 
@@ -118,6 +138,7 @@ def _format_subtree(
     show_counts: bool = False,
     current: str | None = None,
     remote: str | None = None,
+    stream: TextIO | None = None,
 ) -> None:
     # The graph is acyclic: discover() prunes any cycle, so this recursion is bounded.
     for i, child in enumerate(children):
@@ -128,7 +149,7 @@ def _format_subtree(
         annotation = ""
         if info and info.worktree:
             wt = str(info.worktree).replace(str(Path.home()), "~")
-            status = _git_status_summary(child, info, remote)
+            status = _git_status_summary(child, info, remote, stream=stream)
             status_part = f"  {status}" if status else ""
             annotation = f"  {wt}{status_part}"
         elif info:
@@ -155,12 +176,15 @@ def _format_subtree(
                 show_counts=show_counts,
                 current=current,
                 remote=remote,
+                stream=stream,
             )
 
 
 def _subtree_lines(graph: Graph, root: str, *, show_counts: bool = False) -> list[str]:
     """The rendered tree rows below `root`, with its header line dropped."""
-    return format_tree(graph, root=root, show_counts=show_counts).splitlines()[1:]
+    return format_tree(graph, root=root, show_counts=show_counts, stream=sys.stderr).splitlines()[
+        1:
+    ]
 
 
 def _tree_json(graph: Graph) -> dict:

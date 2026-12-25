@@ -294,25 +294,10 @@ def discover() -> Graph:
         graph.children_of.setdefault(parent, []).append(branch)
 
     graph.orphans = orphaned
-    if orphaned:
-        lines = [
-            "Warning: these branches have a deleted parent "
-            "(use `git tree attach` or `git tree detach`):"
-        ]
-        for b, p in orphaned:
-            lines.append(f"  {b}  (parent was: {p})")
-        print("\n".join(lines), file=sys.stderr)
 
     cycles = _find_cycles(graph)
     graph.cycles = cycles
     if cycles:
-        lines = [
-            "Warning: these branches form a dependency cycle; the cyclic links were dropped "
-            "so the rest of the tree still works (fix with `git tree attach`/`git tree detach`):"
-        ]
-        for cycle in cycles:
-            lines.append("  " + " → ".join(cycle + [cycle[0]]))
-        print("\n".join(lines), file=sys.stderr)
         # Prune the cyclic edges so an unrelated cycle can't block a healthy tree. Splice
         # each cyclic node out of its parent's children list, then drop its parent edge;
         # keep its `branches` entry. Non-cyclic children of a cyclic node keep valid edges.
@@ -324,3 +309,23 @@ def discover() -> Graph:
                     del graph.children_of[parent]
 
     return graph
+
+
+def warn_graph_diagnostics(graph: Graph) -> None:
+    """Print orphan and cycle warnings recorded on `graph` to stderr."""
+    if graph.orphans:
+        lines = [
+            "Warning: these branches have a deleted parent "
+            "(use `git tree attach` or `git tree detach`):"
+        ]
+        for b, p in graph.orphans:
+            lines.append(f"  {b}  (parent was: {p})")
+        print("\n".join(lines), file=sys.stderr)
+    if graph.cycles:
+        lines = [
+            "Warning: these branches form a dependency cycle; the cyclic links were dropped "
+            "so the rest of the tree still works (fix with `git tree attach`/`git tree detach`):"
+        ]
+        for cycle in graph.cycles:
+            lines.append("  " + " → ".join(cycle + [cycle[0]]))
+        print("\n".join(lines), file=sys.stderr)

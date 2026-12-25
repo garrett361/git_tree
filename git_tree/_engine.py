@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NoReturn
 
@@ -343,7 +344,7 @@ def _propagate_descendants(
     results: list[tuple[str, str]] = []
 
     if descendants:
-        print("Results:")
+        print("Results:", file=sys.stderr)
     for child in descendants:
         parent = graph.parent_of[child]
         info = graph.branches[child]
@@ -359,7 +360,7 @@ def _propagate_descendants(
         )
         # Stream each result as it lands: a mid-cascade conflict raises before this returns,
         # so streaming is what makes the already-rebased branches visible.
-        print(f"  {child}: {text}")
+        print(f"  {child}: {text}", file=sys.stderr)
         results.append((child, text))
 
     return results
