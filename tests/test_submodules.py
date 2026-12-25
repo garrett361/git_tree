@@ -807,6 +807,7 @@ class TestForceRemoveWorktree:
 
         with pytest.raises(TreeError) as exc:
             _force_remove_worktree(wt, "child")
+        assert exc.value.code == 1
         assert "Could not fully deregister" in exc.value.message
 
 
@@ -882,7 +883,7 @@ class TestSubmoduleInitFailure:
 
         with pytest.raises(TreeError) as exc:
             cmd_rebuild(cli_args(branch="child", yes=True, force=True))
-        assert exc.value.code == 4
+        assert exc.value.code == 1
         assert "submodule init failed" in exc.value.message
         captured = capsys.readouterr()
         assert captured.out == ""

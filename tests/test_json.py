@@ -90,6 +90,7 @@ class TestErrorEnvelope:
         err = json.loads(capsys.readouterr().out)["error"]
         assert err["kind"] == "conflict"
         assert err["branch"] == "b"
+        assert err["branches"] == ["b"]
         assert err["conflicted_files"] == ["shared.txt"]
         assert err["worktree"]
         assert err["remedy"] == ["git", "tree", "propagate", "main"]
@@ -244,3 +245,357 @@ class TestPushJson:
         skipped = json.loads(capsys.readouterr().out)["skipped"]
         assert {"branch": "aaa", "reason": "stale"} in skipped
         assert {"branch": "bbb", "reason": "ancestor_not_pushed"} in skipped
+
+
+class TestUsageJsonEnvelope:
+    @pytest.mark.parametrize(
+        ("argv", "expected_cmd"),
+        [
+            (["propagate", "--nope", "--json"], "propagate"),
+            (["rebase", "--json"], "rebase"),
+            (["completions", "fish", "--json"], "completions"),
+            (["split", "--worktree", "x", "--no-worktree", "--json"], "split"),
+            (["--json", "--nope"], "tree"),
+        ],
+    )
+    def test_argparse_errors_emit_json_envelope_under_json(
+        self, argv: list[str], expected_cmd: str, capsys
+    ) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2
+        captured = capsys.readouterr()
+        assert "usage:" in captured.err
+        env = json.loads(captured.out)
+        assert env["command"] == expected_cmd
+        assert env["ok"] is False
+        assert env["error"]["kind"] == "usage"
+        assert env["error"]["code"] == 2
+        assert env["error"]["message"]
+
+    def test_human_argparse_error_leaves_stdout_empty(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["propagate", "--nope"])
+        assert exc.value.code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "usage:" in captured.err
+        assert "unrecognized arguments: --nope" in captured.err
+
+    @pytest.mark.parametrize(
+        ("argv", "marker"),
+        [
+            (["--json", "-h"], "usage: git-tree"),
+            (["rebase", "--json", "--help"], "usage: git-tree rebase"),
+            (["--json", "--version"], "git-tree "),
+        ],
+    )
+    def test_help_and_version_stay_plain_text_under_json(
+        self, argv: list[str], marker: str, capsys
+    ) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 0
+        captured = capsys.readouterr()
+        assert marker in captured.out
+        assert captured.err == ""
+
+
+class TestExitCodeClassification:
+    def test_attach_self_parent_exits_4(self, repo: RepoHelper, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["attach", "main", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_rebase_cycle_exits_4(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("child", parent="main")
+        repo.branch("grandchild", parent="child")
+        with pytest.raises(SystemExit) as exc:
+            main(["rebase", "grandchild", "child", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_branch_disjoint_history_exits_4(self, repo: RepoHelper, capsys, tmp_path) -> None:
+        repo.git("checkout", "--orphan", "lonely")
+        (repo.work / "lonely.txt").write_text("lonely")
+        repo.git("add", "lonely.txt")
+        repo.git("commit", "-m", "lonely")
+        repo.checkout("main")
+        with pytest.raises(SystemExit) as exc:
+            main(["branch", str(tmp_path / "wt-lonely"), "lonely", "--parent", "main", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_push_missing_root_remote_exits_4(self, repo: RepoHelper, capsys, tmp_path) -> None:
+        repo.branch("child", parent="main")
+        repo.worktree("child", str(tmp_path / "wt-child"))
+        repo.git("config", "--unset", "branch.main.remote")
+        with pytest.raises(SystemExit) as exc:
+            main(["push", "child", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_split_too_few_commits_exits_4(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("child", parent="main")
+        repo.checkout("child")
+        with pytest.raises(SystemExit) as exc:
+            main(["split", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_split_invalid_after_exits_4(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("child", parent="main")
+        repo.checkout("child")
+        repo.commit("c1.txt", "1", "c1")
+        repo.commit("c2.txt", "2", "c2")
+        with pytest.raises(SystemExit) as exc:
+            main(["split", "--after", "no-such-commit", "--name", "c-base", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_remove_current_branch_exits_4(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("child", parent="main")
+        repo.checkout("child")
+        with pytest.raises(SystemExit) as exc:
+            main(["remove", "child", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_detached_head_exits_4(self, repo: RepoHelper, capsys) -> None:
+        repo.git("checkout", "--detach")
+        with pytest.raises(SystemExit) as exc:
+            main(["attach", "main", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["code"] == 4
+
+    def test_disjoint_history_refused_before_propagate_mutation(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        repo.branch("clean", parent="main")
+        wt_clean = repo.worktree("clean", str(tmp_path / "wt-clean"))
+        (wt_clean / "c.txt").write_text("c")
+        repo.git("add", "c.txt", cwd=wt_clean)
+        repo.git("commit", "-m", "clean commit", cwd=wt_clean)
+        clean_before = repo.git("rev-parse", "clean")
+
+        repo.git("checkout", "--orphan", "lonely")
+        (repo.work / "lonely.txt").write_text("lonely")
+        repo.git("add", "lonely.txt")
+        repo.git("commit", "-m", "lonely")
+        repo.checkout("main")
+        repo.git("config", "branch.lonely.tree-parent-branch", "main")
+        repo.worktree("lonely", str(tmp_path / "wt-lonely"))
+        repo.commit("m2.txt", "m2", "advance main")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["propagate", "main", "-y", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["branches"] == ["lonely"]
+        assert repo.git("rev-parse", "clean") == clean_before
+
+    def test_disjoint_history_refused_before_rebase_mutation(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        repo.git("checkout", "--orphan", "lonely")
+        (repo.work / "lonely.txt").write_text("lonely")
+        repo.git("add", "lonely.txt")
+        repo.git("commit", "-m", "lonely")
+        repo.checkout("main")
+        repo.git("branch", "target")
+        repo.git("config", "branch.lonely.tree-parent-branch", "main")
+        repo.worktree("lonely", str(tmp_path / "wt-lonely"))
+
+        with pytest.raises(SystemExit) as exc:
+            main(["rebase", "target", "lonely", "-y", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert repo.git("config", "branch.lonely.tree-parent-branch") == "main"
+
+    def test_disjoint_history_refused_before_push(self, repo: RepoHelper, capsys, tmp_path) -> None:
+        repo.git("checkout", "--orphan", "lonely")
+        (repo.work / "lonely.txt").write_text("lonely")
+        repo.git("add", "lonely.txt")
+        repo.git("commit", "-m", "lonely")
+        repo.checkout("main")
+        repo.git("config", "branch.lonely.tree-parent-branch", "main")
+        repo.worktree("lonely", str(tmp_path / "wt-lonely"))
+
+        with pytest.raises(SystemExit) as exc:
+            main(["push", "main", "-y", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["branches"] == ["lonely"]
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["push", "main", "--json"],
+            ["rebase", "main", "main", "--json"],
+            ["branch", "/tmp/unused", "new-b", "--parent", "main", "--json"],
+            ["attach", "main", "--json"],
+        ],
+    )
+    def test_malformed_git_config_exits_1_without_missing_branch_lie(
+        self, repo: RepoHelper, argv: list[str], capsys
+    ) -> None:
+        cfg = repo.work / ".git" / "config"
+        cfg.write_text(cfg.read_text() + "\n[broken\n")
+
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 1
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "error"
+        assert env["error"]["code"] == 1
+        assert "No such branch" not in env["error"]["message"]
+
+    def test_unexpected_git_failure_exits_1(self, repo: RepoHelper, capsys, tmp_path) -> None:
+        bad_path = tmp_path / "file-not-dir"
+        bad_path.write_text("occupied")
+        with pytest.raises(SystemExit) as exc:
+            main(["branch", str(bad_path), "new-child", "--json"])
+        assert exc.value.code == 1
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "error"
+        assert env["error"]["code"] == 1
+
+    def _child_with_replaced_unrelated_parent(self, repo: RepoHelper, tmp_path):
+        repo.branch("parent", parent="main")
+        repo.branch("child", parent="parent")
+        wt_child = repo.worktree("child", str(tmp_path / "wt-child"))
+        (wt_child / "c1.txt").write_text("c1")
+        repo.git("add", "c1.txt", cwd=wt_child)
+        repo.git("commit", "-m", "c1", cwd=wt_child)
+        c1 = repo.git("rev-parse", "child")
+        (wt_child / "c2.txt").write_text("c2")
+        repo.git("add", "c2.txt", cwd=wt_child)
+        repo.git("commit", "-m", "c2", cwd=wt_child)
+
+        repo.git("checkout", "--orphan", "unrelated")
+        (repo.work / "u.txt").write_text("u")
+        repo.git("add", "u.txt")
+        repo.git("commit", "-m", "unrelated root")
+        unrelated_sha = repo.git("rev-parse", "unrelated")
+        repo.checkout("main")
+        repo.git("branch", "-f", "parent", unrelated_sha)
+        repo.git("branch", "-D", "unrelated")
+        assert repo.git("config", "branch.child.tree-fork-commit")
+        return wt_child, c1
+
+    def test_disjoint_history_with_recorded_fork_refused_in_propagate(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        self._child_with_replaced_unrelated_parent(repo, tmp_path)
+        child_before = repo.git("rev-parse", "child")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["propagate", "parent", "-y", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["branches"] == ["child"]
+        assert repo.git("rev-parse", "child") == child_before
+
+    def test_disjoint_history_with_recorded_fork_refused_in_rebase(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        self._child_with_replaced_unrelated_parent(repo, tmp_path)
+        child_before = repo.git("rev-parse", "child")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["rebase", "main", "child", "-y", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert repo.git("rev-parse", "child") == child_before
+        assert repo.git("config", "branch.child.tree-parent-branch") == "parent"
+
+    def test_disjoint_history_with_recorded_fork_refused_in_split(
+        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
+    ) -> None:
+        wt_child, c1 = self._child_with_replaced_unrelated_parent(repo, tmp_path)
+        child_before = repo.git("rev-parse", "child")
+        monkeypatch.chdir(wt_child)
+
+        with pytest.raises(SystemExit) as exc:
+            main(["split", "--after", c1, "--name", "mid", "--no-worktree", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+        assert repo.git("rev-parse", "child") == child_before
+        assert repo.git("rev-parse", "--verify", "refs/heads/mid", check=False) == ""
+
+    @pytest.mark.parametrize("rev", ["HEAD^{tree}", "HEAD@{999}"])
+    def test_split_after_invalid_commit_specs_exit_4(
+        self, repo: RepoHelper, rev: str, capsys
+    ) -> None:
+        repo.branch("child", parent="main")
+        repo.checkout("child")
+        repo.commit("c1.txt", "1", "c1")
+        repo.commit("c2.txt", "2", "c2")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["split", "--after", rev, "--name", "mid", "--no-worktree", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+
+    @pytest.mark.parametrize("rev", ["HEAD^{tree}", "HEAD@{999}"])
+    def test_attach_fork_invalid_commit_specs_exit_4(
+        self, repo: RepoHelper, rev: str, capsys
+    ) -> None:
+        repo.git("checkout", "-b", "child")
+        repo.commit("c1.txt", "1", "c1")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["attach", "main", "--fork", rev, "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"
+
+    def test_branch_creation_succeeds_under_git_trace(
+        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
+    ) -> None:
+        monkeypatch.setenv("GIT_TRACE", "1")
+        wt = tmp_path / "wt-traced"
+
+        main(["branch", str(wt), "traced", "--json"])
+        env = json.loads(capsys.readouterr().out)
+        assert env["ok"] is True
+        assert wt.is_dir()
+        assert repo.git("config", "branch.traced.tree-parent-branch") == "main"
+
+    def test_split_deleted_parent_without_recorded_fork_exits_4(
+        self, repo: RepoHelper, capsys
+    ) -> None:
+        repo.git("checkout", "-b", "child")
+        repo.commit("c1.txt", "1", "c1")
+        repo.commit("c2.txt", "2", "c2")
+        repo.git("config", "branch.child.tree-parent-branch", "deleted-parent")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["split", "--json"])
+        assert exc.value.code == 4
+        env = json.loads(capsys.readouterr().out)
+        assert env["error"]["kind"] == "precondition"

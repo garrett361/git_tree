@@ -522,31 +522,30 @@ class TestFlagScoping:
         assert exc.value.code == 2
 
     @pytest.mark.parametrize(
-        ("argv", "expect_json_envelope"),
+        ("argv", "expected_cmd"),
         [
-            (["--json", "log"], True),
-            (["log", "--json"], True),
-            (["--json", "manpage"], True),
-            (["manpage", "--json"], False),
-            (["--json", "completions", "zsh"], True),
-            (["completions", "zsh", "--json"], False),
-            (["completions", "--json", "zsh"], False),
+            (["--json", "log"], "log"),
+            (["log", "--json"], "log"),
+            (["--json", "manpage"], "manpage"),
+            (["manpage", "--json"], "manpage"),
+            (["--json", "completions", "zsh"], "completions"),
+            (["completions", "zsh", "--json"], "completions"),
+            (["completions", "--json", "zsh"], "completions"),
         ],
     )
     def test_non_json_commands_reject_json(
-        self, argv: list[str], expect_json_envelope: bool, capsys
+        self, argv: list[str], expected_cmd: str, capsys
     ) -> None:
         with pytest.raises(SystemExit) as exc:
             main(argv)
         assert exc.value.code == 2
-        out = capsys.readouterr().out
-        if expect_json_envelope:
-            env = json.loads(out)
-            assert env["ok"] is False
-            assert env["error"]["kind"] == "usage"
-            assert env["error"]["code"] == 2
-        else:
-            assert out == ""
+        captured = capsys.readouterr()
+        env = json.loads(captured.out)
+        assert env["command"] == expected_cmd
+        assert env["ok"] is False
+        assert env["error"]["kind"] == "usage"
+        assert env["error"]["code"] == 2
+        assert captured.err != ""
 
     def test_common_flags_attached_only_to_json_capable_commands(self) -> None:
         for name, subparser in _subparsers().items():

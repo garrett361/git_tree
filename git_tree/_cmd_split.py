@@ -14,6 +14,7 @@ from git_tree._git import (
     _init_submodules_or_warn,
     _pending_sequencer_op,
     _register_child,
+    _resolve_commit,
     _set_fork_commit,
     _worktree_status,
     all_branch_names,
@@ -22,8 +23,9 @@ from git_tree._git import (
     git_echo_ok,
     git_lines,
     git_ok,
+    local_branch_exists,
 )
-from git_tree._guards import _require_initialized_submodules
+from git_tree._guards import _require_common_history, _require_initialized_submodules
 from git_tree._prompt import _proceed, _prompt, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -36,15 +38,16 @@ def _resolve_split_point(after: str, old_fork: str | None) -> str:
     """Resolve a `--after` commit-ish to a full hash and require it to sit in the
     splittable range (`old_fork..HEAD`, or all of HEAD's history for a root). Raises
     TreeError if it doesn't resolve or falls outside that range."""
-    resolved = git("rev-parse", "--verify", "--quiet", f"{after}^{{commit}}", check=False)
+    resolved = _resolve_commit(after)
     if not resolved:
-        raise TreeError(f"--after: '{after}' is not a valid commit.")
+        raise TreeError(f"--after: '{after}' is not a valid commit.", code=4)
     if not git_ok("merge-base", "--is-ancestor", resolved, "HEAD"):
-        raise TreeError(f"--after: {after} is not an ancestor of HEAD.")
+        raise TreeError(f"--after: {after} is not an ancestor of HEAD.", code=4)
     if old_fork is not None and git_ok("merge-base", "--is-ancestor", resolved, old_fork):
         raise TreeError(
             f"--after: {after} is at or below this branch's fork point; "
-            f"pick a commit unique to this branch."
+            f"pick a commit unique to this branch.",
+            code=4,
         )
     return resolved
 
@@ -232,6 +235,9 @@ def cmd_split(args: argparse.Namespace) -> None:
     # splittable range is its full history and the new parent it yields is itself a root.
     old_fork: str | None
     if parent:
+        if not local_branch_exists(parent):
+            raise TreeError(f"Parent {parent} does not exist.", code=4)
+        _require_common_history([(branch, parent)])
         old_fork = _get_fork_commit(branch, parent)
         commits = git_lines("log", "--oneline", "--reverse", f"{old_fork}..HEAD")
     else:
@@ -239,7 +245,7 @@ def cmd_split(args: argparse.Namespace) -> None:
         commits = git_lines("log", "--oneline", "--reverse", "HEAD")
 
     if len(commits) < 2:
-        raise TreeError("Need at least 2 commits to split.")
+        raise TreeError("Need at least 2 commits to split.", code=4)
 
     child_mode = args.child
 

@@ -35,7 +35,7 @@ Exit 0 finished the cascade. Exit 3 stopped on a conflict.
 ## 3. Resolve a conflict
 
 The error names the branch, its worktree, the conflicted files, and a `remedy` command, exposed
-under `--json` as `error.branch`, `error.worktree`, `error.conflicted_files`, `error.remedy`.
+under `--json` as `error.branch`, `error.branches`, `error.worktree`, `error.conflicted_files`, `error.remedy`.
 
 **Never `git add` a resolution the user has not approved.** Per file:
 

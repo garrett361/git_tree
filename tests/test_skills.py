@@ -80,7 +80,7 @@ class TestInstall:
         (tmp_path / ".agents").write_text("not a directory")
         with pytest.raises(SystemExit) as exc:
             main(["skills", "--install"])
-        assert exc.value.code == 4
+        assert exc.value.code == 1
         err = capsys.readouterr().err
         assert "Installed before the failure" in err
         for name in SKILL_NAMES:
@@ -95,10 +95,10 @@ class TestInstall:
         target.write_text("x")
         with pytest.raises(SystemExit) as exc:
             main(["--json", "skills", "--install", "--dir", str(target)])
-        assert exc.value.code == 4
+        assert exc.value.code == 1
         env = json.loads(capsys.readouterr().out)
         assert env["ok"] is False
-        assert env["error"]["kind"] == "precondition"
+        assert env["error"]["kind"] == "error"
 
 
 class TestOwnership:

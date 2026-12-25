@@ -77,7 +77,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
             b for b in graph.parent_of if (info := graph.branches.get(b)) and info.worktree
         )
         if not candidates:
-            raise TreeError("No tree-branch worktrees available to rebuild.")
+            raise TreeError("No tree-branch worktrees available to rebuild.", code=4)
         target = _select_one(
             candidates,
             prompt="Rebuild worktree> ",
@@ -191,6 +191,5 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
         raise TreeError(
             f"Recreated {target}'s worktree at {wt_path}, but submodule init failed (see output "
             f"above). Fix the submodule issue, then re-run `git tree rebuild {target}`.",
-            code=4,
         )
     print(f"\nRebuilt {target}: worktree at {wt_path} is healthy.", file=sys.stderr)

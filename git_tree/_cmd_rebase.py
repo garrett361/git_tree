@@ -25,11 +25,13 @@ from git_tree._git import (
     git,
     git_lines,
     git_ok,
+    local_branch_exists,
 )
 from git_tree._graph import _resolve_fork_arg, discover, root_of, warn_graph_diagnostics
 from git_tree._guards import (
     _mid_rebase_branches,
     _require_clean_state,
+    _require_common_history,
     _require_fresh_forks,
     _require_healthy_submodules,
     _require_ready,
@@ -82,7 +84,7 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         branch = args.branch
         # Naming a branch that doesn't exist would otherwise surface as "no tree-parent-branch
         # configured", which reads as a tree problem rather than the typo it is.
-        if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+        if not local_branch_exists(branch):
             raise TreeError(f"No such branch: {branch}", code=4)
     else:
         try:
@@ -112,13 +114,13 @@ def cmd_rebase(args: argparse.Namespace) -> None:
     if not old_parent:
         raise TreeError(f"{branch} has no tree-parent-branch configured.", code=5)
 
-    if not git_ok("rev-parse", "--verify", old_parent):
-        raise TreeError(f"Old parent {old_parent} does not exist.")
+    if not local_branch_exists(old_parent):
+        raise TreeError(f"Old parent {old_parent} does not exist.", code=4)
 
     # The target becomes branch's tree-parent, and tree-parents are always local branches
     # (discover() flags any non-branch parent as orphaned). Reject a tag/commit/remote-tracking
     # ref up front rather than writing an edge the next discover() would break.
-    if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{target}"):
+    if not local_branch_exists(target):
         raise TreeError(
             f"Rebase target '{target}' is not a local branch; git-tree can only reparent onto "
             f"a local branch. Create it first, or pick an existing branch.",
@@ -126,13 +128,15 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         )
 
     if target == branch:
-        raise TreeError(f"Cannot rebase {branch} onto itself.")
+        raise TreeError(f"Cannot rebase {branch} onto itself.", code=4)
     if _would_cycle(branch, target):
         raise TreeError(
             f"Cannot rebase {branch} onto {target}: {target} descends from {branch} "
-            f"in the tree (would create a cycle)."
+            f"in the tree (would create a cycle).",
+            code=4,
         )
 
+    _require_common_history([(branch, old_parent)])
     info = graph.branches.get(branch)
     fork_point = (
         _resolve_fork_arg(branch, args.fork)

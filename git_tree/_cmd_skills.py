@@ -24,7 +24,7 @@ def _bundled_skills() -> list[Path]:
     """Skill directories shipped in the package, in the agentskills.io layout `<name>/SKILL.md`."""
     root = Path(__file__).parent / "skills"
     if not root.is_dir():
-        raise TreeError(f"no bundled skills found at {root}", code=4)
+        raise TreeError(f"no bundled skills found at {root}", code=1)
     return sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file())
 
 
@@ -93,7 +93,7 @@ def cmd_skills(args: argparse.Namespace) -> dict | None:
     try:
         return _install_or_list_skills(args)
     except (OSError, RuntimeError) as err:
-        raise TreeError(f"could not read or write the skill directories: {err}", code=4) from err
+        raise TreeError(f"could not read or write the skill directories: {err}", code=1) from err
 
 
 def _install_or_list_skills(args: argparse.Namespace) -> dict | None:
@@ -159,6 +159,6 @@ def _install_or_list_skills(args: argparse.Namespace) -> dict | None:
             done = "\n".join(f"  {p}" for p in placed) or "  (none)"
             raise TreeError(
                 f"Could not install into {d}: {err}\nInstalled before the failure:\n{done}",
-                code=4,
+                code=1,
             ) from err
     return None

@@ -14,6 +14,7 @@ from git_tree._git import (
     _all_branch_config,
     _branch_remote,
     _get_fork_commit,
+    _resolve_commit,
     all_branch_names,
     git,
     git_lines,
@@ -24,7 +25,7 @@ from git_tree._git import (
 def _resolve_fork_arg(branch: str, commit: str) -> str:
     """Resolve a user-supplied `--fork` to a full sha, refusing one `_get_fork_commit` would
     not honor (not an ancestor of `branch`) rather than letting it fall back to merge-base."""
-    sha = git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False)
+    sha = _resolve_commit(commit)
     if not sha:
         raise TreeError(f"--fork {commit} is not a commit.", code=4)
     if not git_ok("merge-base", "--is-ancestor", sha, branch):

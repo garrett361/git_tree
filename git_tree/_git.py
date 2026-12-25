@@ -77,6 +77,39 @@ def git_ok(*args: str, cwd: Path | str | None = None) -> bool:
     return result.returncode == 0
 
 
+def local_branch_exists(name: str) -> bool:
+    """Return True if local branch `name` exists, raising on unexpected git failures."""
+    proc = _run("git", "show-ref", "--verify", "--quiet", f"refs/heads/{name}", check=False)
+    if proc.returncode == 0:
+        return True
+    if proc.returncode == 1:
+        return False
+    proc.check_returncode()
+    return False
+
+
+def _merge_base(a: str, b: str) -> str:
+    """Return the merge-base of `a` and `b`, or empty string if disjoint; raise on git failure."""
+    proc = _run("git", "merge-base", a, b, check=False)
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    if proc.returncode == 1:
+        return ""
+    proc.check_returncode()
+    return ""
+
+
+def _resolve_commit(rev: str) -> str:
+    """Return the commit SHA for `rev`, or empty string if invalid; raise on git failure."""
+    proc = _run("git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", check=False)
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    if proc.returncode == 1:
+        return ""
+    git("rev-parse", "--git-dir")
+    return ""
+
+
 def git_echo(
     *args: str, cwd: Path | str | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -189,10 +222,9 @@ def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str
         and git_ok("merge-base", "--is-ancestor", stored, branch)
     ):
         return stored
-    # check=False: a branch whose configured parent shares no history (malformed config)
-    # has no merge-base; return "" rather than crashing, so read-only paths like `--json`
-    # degrade gracefully (callers treat "" as "no fork point").
-    return git("merge-base", parent, branch, check=False)
+    # A branch whose configured parent shares no history has no merge-base; return ""
+    # rather than crashing so read-only paths like `--json` degrade gracefully.
+    return _merge_base(parent, branch)
 
 
 def _set_fork_commit(branch: str, commit: str) -> None:
@@ -238,9 +270,9 @@ def _register_child(
     already-computed merge-base or to record a user-chosen boundary, and
     `warn_if_not_descendant=False` when that boundary makes the warning moot. Callers
     handle the self/cycle checks."""
-    base = fork or git("merge-base", parent, child, check=False)
+    base = fork or _merge_base(parent, child)
     if not base:
-        raise TreeError(f"No common history between {parent} and {child}.")
+        raise TreeError(f"No common history between {parent} and {child}.", code=4)
     is_ancestor = git_ok("merge-base", "--is-ancestor", parent, child)
     if warn_if_not_descendant and not is_ancestor and base != git("rev-parse", parent):
         print(f"Warning: {child} does not appear to descend from {parent}.", file=sys.stderr)
@@ -257,7 +289,7 @@ def current_branch() -> str:
     if name == "HEAD":
         # Detached HEAD: rev-parse --abbrev-ref prints the literal "HEAD".
         # Don't let callers operate on (or write config for) a branch named HEAD.
-        raise TreeError("fatal: not on a branch (detached HEAD)")
+        raise TreeError("fatal: not on a branch (detached HEAD)", code=4)
     return name
 
 
@@ -581,5 +613,4 @@ def _force_remove_worktree(path: Path, branch: str) -> None:
         raise TreeError(
             f"Could not fully deregister worktree for {branch}. "
             f"Manual cleanup may be needed in .git/worktrees/.",
-            code=4,
         )

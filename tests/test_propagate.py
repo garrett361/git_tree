@@ -374,7 +374,7 @@ class TestPropagateFromDetachedHead:
         strict=True,
         reason="propagate is the resume verb, and the obvious place to type it is the worktree "
         "that just stopped on a conflict, where a rebase has left HEAD detached. current_branch() "
-        "refuses there with a bare `fatal: not on a branch (detached HEAD)` (exit 1) and says "
+        "refuses there with a bare `fatal: not on a branch (detached HEAD)` (exit 4) and says "
         "nothing about resuming. cmd_rebase already handles this exact case at _cmd_rebase.py:52, "
         "recovering the branch with _active_rebase_branch() and naming `git tree propagate "
         "<stuck>`. Fix: do the same in cmd_propagate when args.branch is None and "

@@ -344,11 +344,12 @@ class TestPush:
         monkeypatch.chdir(wt)
         with pytest.raises(SystemExit) as exc:
             main(["push", "--json", "-y"])
-        assert exc.value.code == 1
+        assert exc.value.code == 4
 
         env = json.loads(capsys.readouterr().out)
         assert env["ok"] is False
         assert env["error"]["kind"] == "lease_rejected"
+        assert env["error"]["code"] == 4
         assert "feature" in env["error"]["branches"]
 
 

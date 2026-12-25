@@ -57,7 +57,7 @@ class ConflictError(TreeError):
         conflicted_files: list[str],
         remedy: list[str] | None = None,
     ):
-        super().__init__(msg, code=3, kind=ErrorKind.CONFLICT, remedy=remedy)
+        super().__init__(msg, code=3, kind=ErrorKind.CONFLICT, branches=[branch], remedy=remedy)
         self.branch = branch
         self.worktree = worktree
         self.conflicted_files = conflicted_files

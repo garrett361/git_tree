@@ -6,9 +6,16 @@ import sys
 from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
-from git_tree._git import current_branch, git, git_echo, git_lines, git_ok
+from git_tree._git import (
+    current_branch,
+    git,
+    git_echo,
+    git_lines,
+    git_ok,
+    local_branch_exists,
+)
 from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
-from git_tree._guards import _require_worktrees
+from git_tree._guards import _require_common_history, _require_worktrees
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -39,7 +46,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
         branch = args.branch
         # Naming a branch that doesn't exist would otherwise surface as "not a tree-branch",
         # which reads as a tree problem rather than the typo it is.
-        if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+        if not local_branch_exists(branch):
             raise TreeError(f"No such branch: {branch}", code=4)
     else:
         branch = current_branch()
@@ -63,7 +70,8 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
     if not root_remote:
         raise TreeError(
             f"root tree-branch '{root}' has no remote configured "
-            f"(set it with `git config branch.{root}.remote <remote>`)"
+            f"(set it with `git config branch.{root}.remote <remote>`)",
+            code=4,
         )
 
     # Note: intentionally do NOT fetch here. `--force-with-lease` (no explicit
@@ -71,6 +79,8 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
     # first would advance that ref to a teammate's commit and let the force-push
     # silently clobber it. The un-fetched ref reflects our last known state and is
     # exactly what makes the lease reject a clobber.
+
+    _require_common_history([(b, p) for b in push_set if (p := graph.parent_of.get(b))])
 
     stale: list[str] = []
     ahead: dict[str, int] = {}
@@ -158,7 +168,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
         )
         raise TreeError(
             f"push failed for: {', '.join(failed)}{hint}",
-            code=1,
+            code=4 if lease_rejected else 1,
             kind=ErrorKind.LEASE_REJECTED if lease_rejected else None,
             branches=failed,
         )

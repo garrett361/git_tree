@@ -70,7 +70,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
             if b != cur and (info := graph.branches.get(b)) and info.worktree
         )
         if not candidates:
-            raise TreeError("No tree-branch worktrees available to remove.")
+            raise TreeError("No tree-branch worktrees available to remove.", code=4)
         target = _select_one(
             candidates,
             prompt="Remove worktree> ",
@@ -90,7 +90,8 @@ def cmd_remove(args: argparse.Namespace) -> None:
     if cur in subtree:
         raise TreeError(
             f"cannot remove {cur}: it's the branch you're on. "
-            f"Switch to a branch outside the subtree first."
+            f"Switch to a branch outside the subtree first.",
+            code=4,
         )
 
     force = args.force

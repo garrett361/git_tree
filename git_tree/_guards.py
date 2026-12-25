@@ -16,6 +16,7 @@ from git_tree._git import (
     _has_active_rebase_safe,
     _has_unmerged,
     _is_git_tree_rebase,
+    _merge_base,
     _pending_sequencer_op,
     _run,
     _submodule_paths,
@@ -150,6 +151,20 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
         raise TreeError("\n".join(lines), code=4, branches=[b for b, _ in foreign + unresolved])
 
 
+def _require_common_history(pairs: list[tuple[str, str]]) -> None:
+    """Refuse any (branch, parent) pair with disjoint history before mutating."""
+    disjoint = [(b, p) for b, p in pairs if not _merge_base(p, b)]
+    if not disjoint:
+        return
+    if len(disjoint) == 1:
+        b, p = disjoint[0]
+        raise TreeError(f"No common history between {p} and {b}.", code=4, branches=[b])
+    lines = ["No common history between these branches and their parents:"]
+    for b, p in disjoint:
+        lines.append(f"  {b}  (parent: {p})")
+    raise TreeError("\n".join(lines), code=4, branches=[b for b, _ in disjoint])
+
+
 def _require_ready(branches: list[str], graph: Graph, resume_cmd: list[str]) -> None:
     """Preflight gate for a cascade: worktrees present, submodules healthy, worktrees clean
     (an in-scope git-tree mid-rebase is allowed — it's a resume point, see `_require_clean_state`).
@@ -161,6 +176,15 @@ def _require_ready(branches: list[str], graph: Graph, resume_cmd: list[str]) -> 
     _require_worktrees(branches, graph)
     _require_healthy_submodules(branches, graph)
     _require_clean_state(branches, graph, resume_cmd)
+    pairs = [
+        (b, parent)
+        for b in branches
+        if (parent := graph.parent_of.get(b))
+        and not (
+            (info := graph.branches.get(b)) and info.worktree and _has_active_rebase(info.worktree)
+        )
+    ]
+    _require_common_history(pairs)
 
 
 def _require_fresh_forks(

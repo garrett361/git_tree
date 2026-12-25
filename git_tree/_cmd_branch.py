@@ -9,12 +9,13 @@ from git_tree._errors import TreeError
 from git_tree._git import (
     _init_submodules_or_warn,
     _is_tree_branch,
+    _merge_base,
     _register_child,
     _set_fork_commit,
     current_branch,
     git,
     git_echo_ok,
-    git_ok,
+    local_branch_exists,
 )
 from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _require_worktrees
@@ -49,13 +50,13 @@ def cmd_branch(args: argparse.Namespace) -> None:
     name: str = args.name
     path: str = args.path
 
-    if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{parent}"):
+    if not local_branch_exists(parent):
         raise TreeError(f"No such branch: {parent}", code=4)
     graph = discover()
     warn_graph_diagnostics(graph)
     _require_worktrees([parent], graph)
 
-    if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{name}"):
+    if not local_branch_exists(name):
         # New branch: create it at parent's tip.
         if not git_echo_ok("worktree", "add", path, "-b", name, parent):
             raise TreeError(f"failed to create worktree at {path}")
@@ -71,15 +72,16 @@ def cmd_branch(args: argparse.Namespace) -> None:
     # refuse one already in the tree (use plain `git worktree add` for just a worktree,
     # which `git tree` then discovers).
     if name == parent:
-        raise TreeError(f"Cannot make {name} its own parent.")
+        raise TreeError(f"Cannot make {name} its own parent.", code=4)
     if _is_tree_branch(name):
         raise TreeError(
             f"{name} is already a tree-branch. Run `git worktree add {path} {name}` to give "
-            f"it a worktree (git tree discovers it automatically)."
+            f"it a worktree (git tree discovers it automatically).",
+            code=4,
         )
-    base = git("merge-base", parent, name, check=False)
+    base = _merge_base(parent, name)
     if not base:
-        raise TreeError(f"No common history between {parent} and {name}.")
+        raise TreeError(f"No common history between {parent} and {name}.", code=4)
 
     if not git_echo_ok("worktree", "add", path, name):
         raise TreeError(f"failed to create worktree at {path}")

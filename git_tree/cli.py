@@ -8,7 +8,7 @@ import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from git_tree._cmd_tree import cmd_tree
 from git_tree._errors import ConflictError, ErrorKind, TreeError
@@ -48,9 +48,9 @@ tree state (git config, no external files):
   branch.<name>.tree-fork-commit     commit where it forks from that parent
   branch.<root>.remote               single remote for the tree (on the root)
 
-exit codes (default error.kind; `log` exits with git's own code):
+exit codes (default error.kind; `log` exits with git's own code, or 5 off-tree):
   0  ok
-  1  error              other errors (git/OS failures and some refusals)
+  1  error              unexpected git or OS failure
   2  usage              invalid arguments or unsupported flag combination
   3  conflict           resumable rebase conflict
   4  precondition       state or safety gate refusal
@@ -59,12 +59,15 @@ exit codes (default error.kind; `log` exits with git's own code):
 JSON contract (--json, accepted before or after any JSON-capable subcommand):
   Emits one JSON object on stdout and routes diagnostics to stderr; implies
   --no-input, disables color, and never auto-confirms (re-run with -y).
-  Argument-parsing usage errors print text only on stderr even under --json.
+  Argument-parsing usage errors also emit the JSON error envelope (kind usage,
+  code 2) on stdout alongside stderr text when --json appears in argv.
+  `-h`/`--help` and `--version` always emit plain text, even with --json.
   Success: {command, ok: true, ...}  (command is "tree" with no subcommand;
            queries merge payload keys flat; mutations stay bare unless noted
            in <cmd> -h).
   Error: {command, ok: false, error: {kind, code, message, branches?, remedy?}}
-         Conflicts add error.branch, error.worktree, error.conflicted_files.
+         Conflicts add error.branch, error.worktree, error.conflicted_files
+         and set error.branches.
   Specific error.kind values (beyond the exit-code defaults above):
     input_required         interactive value required under --no-input/--json
     confirmation_required  command needs confirmation; re-run with -y/--yes
@@ -117,7 +120,32 @@ def _render_error(args: argparse.Namespace, err: TreeError) -> NoReturn:
     raise SystemExit(err.code)
 
 
-def _build_parser() -> argparse.ArgumentParser:
+class _Parser(argparse.ArgumentParser):
+    def __init__(self, *args: Any, json_command: str | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._json_command = json_command
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        if self._json_command is not None:
+            err = TreeError(message, code=2, kind=ErrorKind.USAGE)
+            env = _error_envelope(argparse.Namespace(command=self._json_command), err)
+            print(json.dumps(env, indent=2))
+        raise SystemExit(2)
+
+
+def _infer_command(raw_argv: list[str]) -> str:
+    known = {*(spec.name for spec in COMMANDS), "completions", "manpage"}
+    for token in raw_argv:
+        if token == "--":
+            break
+        if not token.startswith("-"):
+            return token if token in known else "tree"
+    return "tree"
+
+
+def _build_parser(*, json_command: str | None = None) -> argparse.ArgumentParser:
     """Build the full argument parser. Sole source of truth for the command surface: `main`
     dispatches on it (via each subparser's set_defaults(func=...)), and `_render_manpage`, `-h`,
     and `_render_completions` (both shells) all derive from it. Subcommands come from `COMMANDS`,
@@ -125,12 +153,13 @@ def _build_parser() -> argparse.ArgumentParser:
     that decorator and importing the module in `git_tree/__init__.py`; a value arg that should
     complete branches or paths is tagged via `_set_completer(..., "git_heads")` (or
     `"directories"`)."""
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="git-tree",
         description=__doc__,
         epilog=_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
+        json_command=json_command,
     )
     json_help = "Agent mode: emit one machine-readable JSON object on stdout (implies --no-input)"
     no_input_help = "Never prompt; error (exit 4) if a value would be asked for interactively"
@@ -148,7 +177,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # --no-input and --json are accepted both before a JSON-capable subcommand (top-level, above)
     # and after it (via this shared parent). SUPPRESS on the parent copy means an absent flag
     # leaves the top-level value intact instead of clobbering it with the subparser's default.
-    common = argparse.ArgumentParser(add_help=False)
+    common = _Parser(add_help=False)
     common.add_argument(
         "--no-input", action="store_true", default=argparse.SUPPRESS, help=no_input_help
     )
@@ -163,6 +192,7 @@ def _build_parser() -> argparse.ArgumentParser:
             description=spec.description or spec.help,
             parents=parents,
             allow_abbrev=False,
+            json_command=json_command,
         )
         p.set_defaults(func=spec.handler)
         if spec.arguments is not None:
@@ -175,6 +205,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Emit shell completion script",
         description="Emit a shell completion script for zsh or bash to stdout.",
         allow_abbrev=False,
+        json_command=json_command,
     )
     completions_p.add_argument("shell", choices=["zsh", "bash"], help="Shell type")
 
@@ -183,6 +214,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Emit a man page (roff); --install writes it to the man path",
         description="Emit a roff man page to stdout, or write it to the man path with --install.",
         allow_abbrev=False,
+        json_command=json_command,
     )
     manpage_p.add_argument(
         "--install",
@@ -201,8 +233,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
-    parser = _build_parser()
-    args, unknown = parser.parse_known_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    json_command = _infer_command(raw_argv) if "--json" in raw_argv else None
+    parser = _build_parser(json_command=json_command)
+    args, unknown = parser.parse_known_args(raw_argv)
     if unknown and args.command != "log":
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     if args.command == "log":

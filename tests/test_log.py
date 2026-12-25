@@ -58,21 +58,19 @@ class TestLog:
         assert "on b" in capture["stdout"]
         assert "post-fork on main" in capture["stdout"]
 
-    def test_no_descendants_exits_cleanly(self, repo: RepoHelper, capsys) -> None:
-        # On main with nothing attached: main is not a tree-branch (no parent, no children).
+    def test_no_descendants_exits_5_on_stderr(self, repo: RepoHelper, capsys) -> None:
         repo.commit("a1.txt", "a1", "on main")
         with pytest.raises(SystemExit) as exc:
-            cmd_log(argparse.Namespace(extra=[]))
-        assert exc.value.code == 0
+            main(["log"])
+        assert exc.value.code == 5
         captured = capsys.readouterr()
         assert captured.out == ""
         assert captured.err.strip() == "Not on a tree-branch."
 
-        # A real branch with no tree config is likewise not a tree-branch.
         repo.git("checkout", "-b", "scratch")
         with pytest.raises(SystemExit) as exc:
-            cmd_log(argparse.Namespace(extra=[]))
-        assert exc.value.code == 0
+            main(["log"])
+        assert exc.value.code == 5
         captured = capsys.readouterr()
         assert captured.out == ""
         assert captured.err.strip() == "Not on a tree-branch."
@@ -100,8 +98,8 @@ class TestLog:
     def test_detached_head_is_not_a_tree_branch(self, repo: RepoHelper, capsys) -> None:
         repo.git("checkout", "--detach")
         with pytest.raises(SystemExit) as exc:
-            cmd_log(argparse.Namespace(extra=[]))
-        assert exc.value.code == 0
+            main(["log"])
+        assert exc.value.code == 5
         captured = capsys.readouterr()
         assert captured.out == ""
         assert captured.err.strip() == "Not on a tree-branch."
