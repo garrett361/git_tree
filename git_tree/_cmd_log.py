@@ -1,4 +1,4 @@
-"""The `log` command: stream a git log graph across all tree-branches."""
+"""The `log` command: stream a git log graph across the current branch's tree."""
 
 from __future__ import annotations
 
@@ -15,7 +15,12 @@ if TYPE_CHECKING:
     import argparse
 
 
-@subcommand("log", "Show git log graph for all tree-branches")
+@subcommand(
+    "log",
+    "Show git log graph for the current branch's tree",
+    description="Show a git log graph for the current branch's tree. Extra arguments are "
+    "forwarded directly to git log.",
+)
 def cmd_log(args: argparse.Namespace) -> None:
     graph = discover()
     warn_graph_diagnostics(graph)

@@ -33,16 +33,17 @@ def arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--fork",
         metavar="COMMIT",
-        help="Record COMMIT (an ancestor of the branch) as the fork: the next propagate or "
-        "rebase replays only the commits after it. Default: merge-base with the parent, except "
-        "that re-attaching to the same parent keeps a recorded fork that is still an ancestor "
-        "of the branch and above the merge-base (pass the merge-base as COMMIT to reset it)",
+        help="Record COMMIT (an ancestor of the branch) as the fork so rebases replay only "
+        "commits after it. Defaults to merge-base, preserving a valid recorded fork on "
+        "re-attach to the same parent.",
     )
 
 
 @subcommand(
     "attach",
     "Attach current branch to tree",
+    description="Record the current branch's parent edge and fork commit in git config without "
+    "rewriting history.",
     arguments=arguments,
 )
 def cmd_attach(args: argparse.Namespace) -> None:

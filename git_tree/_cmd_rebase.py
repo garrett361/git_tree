@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 
 def arguments(p: argparse.ArgumentParser) -> None:
-    _set_completer(p.add_argument("target", help="Branch or ref to rebase onto"), "git_heads")
+    _set_completer(p.add_argument("target", help="Local branch to rebase onto"), "git_heads")
     _set_completer(
         p.add_argument("branch", nargs="?", help="Branch to rebase (default: current)"),
         "git_heads",
@@ -58,8 +58,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--fork",
         metavar="COMMIT",
-        help="Replay only branch's commits after COMMIT (an ancestor of branch), instead of "
-        "those after its recorded fork",
+        help="Replay only branch's commits after COMMIT (an ancestor of branch), skipping "
+        "stale-fork checks for branch (descendants are still checked)",
     )
     p.add_argument(
         "--allow-stale-fork",
@@ -72,6 +72,9 @@ def arguments(p: argparse.ArgumentParser) -> None:
 @subcommand(
     "rebase",
     "Rebase a branch + descendants onto new base",
+    description="Reparent a branch onto a local target branch, replay its own commits there, "
+    "and cascade to descendants. Reparenting is recorded before rebasing so a conflict resumes "
+    "via `git tree propagate <branch>`.",
     arguments=arguments,
 )
 def cmd_rebase(args: argparse.Namespace) -> None:

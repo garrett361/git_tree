@@ -29,6 +29,9 @@ def arguments(p: argparse.ArgumentParser) -> None:
 @subcommand(
     "push",
     "Push a branch + descendants",
+    description="Force-push (--force-with-lease) a branch and its descendants to the tree's "
+    "single remote in topological order. Under --json, returns {skipped: [{branch, reason}]} "
+    "with reason in stale or ancestor_not_pushed.",
     arguments=arguments,
 )
 def cmd_push(args: argparse.Namespace) -> dict | None:

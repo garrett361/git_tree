@@ -34,7 +34,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--force",
         action="store_true",
-        help="Remove even if a worktree or its submodules have uncommitted changes",
+        help="Remove even if a worktree or its submodules have uncommitted changes or a rebase "
+        "is in progress",
     )
 
 

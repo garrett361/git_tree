@@ -75,6 +75,10 @@ def arguments(p: argparse.ArgumentParser) -> None:
 @subcommand(
     "skills",
     "List the bundled agent skills; --install links them into your agent harnesses",
+    description="List bundled agent skills and their install state, or symlink them with "
+    "--install. Under --json, listing returns {skills, destinations: [{skill, path, state}]} "
+    "(state: installed, occupied by another skill, or not installed); --install returns bare "
+    "{command, ok: true}.",
     arguments=arguments,
 )
 def cmd_skills(args: argparse.Namespace) -> dict | None:

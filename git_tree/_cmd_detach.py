@@ -33,6 +33,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
 @subcommand(
     "detach",
     "Remove a branch from tree",
+    description="Unregister a branch from the tree in git config, keeping its branch ref and "
+    "worktree. Any children form a separate tree.",
     arguments=arguments,
 )
 def cmd_detach(args: argparse.Namespace) -> None:

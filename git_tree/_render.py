@@ -47,15 +47,14 @@ __ARMS__
 complete -F _git_tree git-tree
 """
 
-# Options every subparser inherits (via the `common` parent + argparse's -h); the completions
-# intentionally never list them per-command, so the generator skips them.
+# Options inherited from the `common` parent or argparse's -h; completions skip them per-command.
 _UNIVERSAL_OPTS = {"-h", "--help", "--json", "--no-input"}
 # zsh completer function per `.completer` tag (set on the arg in _build_parser).
 _ZSH_COMPLETER = {"git_heads": "__git_heads", "directories": "_directories"}
 
 
 def _completable_actions(subparser: argparse.ArgumentParser):
-    """A subparser's (options, positionals), minus -h and the universal --json/--no-input."""
+    """A subparser's (options, positionals), minus -h and shared --json/--no-input."""
     options, positionals = [], []
     for action in subparser._actions:
         if any(opt in _UNIVERSAL_OPTS for opt in action.option_strings):

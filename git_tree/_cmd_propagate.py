@@ -46,6 +46,9 @@ def arguments(p: argparse.ArgumentParser) -> None:
 @subcommand(
     "propagate",
     "Propagate changes to all descendants",
+    description="Cascade a branch's changes to its descendants in topological order, replaying "
+    "only each branch's own commits. Also resumes an interrupted cascade: scoped to the named "
+    "branch's subtree (never sweeps siblings), skipping stale-fork checks and confirmation.",
     arguments=arguments,
 )
 def cmd_propagate(args: argparse.Namespace) -> None:

@@ -8,7 +8,7 @@ import re
 import pytest
 
 from git_tree._cmd_propagate import cmd_propagate
-from git_tree._errors import ConflictError
+from git_tree._errors import ConflictError, ErrorKind
 from git_tree._render import _render_completions
 from git_tree.cli import _build_parser, main
 
@@ -228,7 +228,7 @@ class TestManpage:
         assert ".nf\n" in out and out.rstrip().endswith(".fi")
         # Help content is carried verbatim (single source of truth with `-h`).
         assert "Cascading rebase tool" in out
-        assert "git tree --json" in out
+        assert "JSON contract" in out
         # Roff escaping applied: apostrophes in the help ("tree's", "subtree's") become \(aq
         # so man renders them literally, not as typographic quotes; no bare apostrophe or
         # backtick leaks through to be reinterpreted by roff.
@@ -258,15 +258,6 @@ class TestManpage:
         assert narrow == wide
         # The ambient COLUMNS is restored after generation, not left clobbered at 80.
         assert os.environ["COLUMNS"] == "200"
-
-    def test_help_epilog_has_for_agents_pointers(self, capsys) -> None:
-        with pytest.raises(SystemExit) as exc:
-            main(["-h"])
-        assert exc.value.code == 0
-        out = capsys.readouterr().out
-        assert "FOR AGENTS" in out
-        assert "git tree --json" in out
-        assert "AGENTS.md" in out
 
 
 def _subparsers() -> dict[str, argparse.ArgumentParser]:
@@ -388,12 +379,97 @@ def _required_positionals(subparser: argparse.ArgumentParser) -> list[str]:
     return values
 
 
-class TestUniformYesFlag:
-    _CONFIRMING = {"propagate", "rebase", "push", "remove", "rebuild", "detach", "split"}
+class TestHelpCompleteness:
+    def test_no_option_or_subparser_has_empty_help(self) -> None:
+        parser = _build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
 
-    @pytest.mark.parametrize("subcmd", [name for name in _subparsers() if name != "log"])
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                continue
+            assert action.help and action.help.strip(), f"top-level {action.dest} has empty help"
+
+        for choice in getattr(sub, "_choices_actions", []):
+            assert choice.help and choice.help.strip(), f"subcommand {choice.dest} has empty help"
+
+        for name, subparser in sub.choices.items():
+            assert subparser.description and subparser.description.strip(), (
+                f"subparser {name} has empty description"
+            )
+            for action in subparser._actions:
+                assert action.help and action.help.strip(), (
+                    f"{name} {action.option_strings or action.dest} has empty help"
+                )
+
+    def test_every_error_kind_appears_in_help(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["-h"])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out
+        for kind in ErrorKind:
+            assert re.search(rf"\b{re.escape(kind.value)}\b", out), (
+                f"ErrorKind.{kind.name} ({kind.value!r}) missing from git tree -h"
+            )
+
+    def test_help_contract_is_self_contained(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["-h"])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out
+        for required in (
+            "branch.<name>.tree-parent-branch",
+            "branch.<name>.tree-fork-commit",
+            "branch.<root>.remote",
+            "conflicted_files",
+            "remedy",
+            "branches",
+            "ignore unknown fields",
+            "--no-input",
+        ):
+            assert required in out
+        assert "AGENTS.md" not in out
+
+    def test_subcommand_help_accuracy(self) -> None:
+        subs = _subparsers()
+        rebase_help = subs["rebase"].format_help()
+        assert "Local branch to rebase onto" in rebase_help
+        assert "git tree propagate <branch>" in rebase_help
+
+        log_help = subs["log"].format_help()
+        assert "current branch's tree" in log_help
+        assert "git log" in log_help
+
+        remove_force = next(a for a in subs["remove"]._actions if "--force" in a.option_strings)
+        assert remove_force.help
+        for term in ("uncommitted", "submodule", "rebase"):
+            assert term in remove_force.help.lower()
+        assert "inspect" not in remove_force.help.lower()
+
+        rebuild_force = next(a for a in subs["rebuild"]._actions if "--force" in a.option_strings)
+        assert rebuild_force.help
+        for term in ("uncommitted", "submodule", "rebase", "broken"):
+            assert term in rebuild_force.help.lower()
+
+        attach_fork = next(a for a in subs["attach"]._actions if "--fork" in a.option_strings)
+        assert attach_fork.help and len(attach_fork.help) < 220
+
+        propagate_help = subs["propagate"].format_help()
+        assert "subtree" in propagate_help and "siblings" in propagate_help
+
+        push_help = subs["push"].format_help()
+        assert "skipped" in push_help and "ancestor_not_pushed" in push_help
+
+        skills_help = subs["skills"].format_help()
+        assert "destinations" in skills_help and "occupied by another skill" in skills_help
+
+
+class TestFlagScoping:
+    _CONFIRMING = {"propagate", "rebase", "push", "remove", "rebuild", "detach", "split"}
+    _NON_JSON = {"log", "manpage", "completions"}
+
+    @pytest.mark.parametrize("subcmd", sorted(_CONFIRMING))
     @pytest.mark.parametrize("flag", ["-y", "--yes"])
-    def test_every_subcommand_except_log_parses_yes_flag(self, subcmd: str, flag: str) -> None:
+    def test_confirming_commands_accept_yes(self, subcmd: str, flag: str) -> None:
         parser = _build_parser()
         pos = _required_positionals(_subparsers()[subcmd])
 
@@ -406,31 +482,100 @@ class TestUniformYesFlag:
         assert unknown_without == []
         assert without.yes is False
 
-    def test_help_distinguishes_confirming_and_noop_commands(self) -> None:
+    @pytest.mark.parametrize("subcmd", sorted(set(_subparsers()) - _CONFIRMING - {"log"}))
+    @pytest.mark.parametrize("flag", ["-y", "--yes"])
+    def test_non_confirming_commands_reject_yes(self, subcmd: str, flag: str) -> None:
+        pos = _required_positionals(_subparsers()[subcmd])
+        with pytest.raises(SystemExit) as exc:
+            main([subcmd, *pos, flag])
+        assert exc.value.code == 2
+
+    def test_help_advertises_yes_only_on_confirming_commands(self) -> None:
         for name, subparser in _subparsers().items():
             help_text = subparser.format_help().lower()
-            if name == "log":
-                assert "-y, --yes" not in help_text
-            elif name in self._CONFIRMING:
+            assert "no-op" not in help_text
+            if name in self._CONFIRMING:
                 assert "-y, --yes" in help_text
                 assert "confirm" in help_text
-                assert "no-op" not in help_text
             else:
-                assert "-y, --yes" in help_text
-                assert "no-op" in help_text
+                assert "-y, --yes" not in help_text
 
-    def test_non_confirming_command_with_yes_matches_without(
-        self, repo: RepoHelper, tmp_path
+    @pytest.mark.parametrize("subcmd", ["propagate", "skills", "log", "manpage", "completions"])
+    def test_all_with_subcommand_exits_2(self, subcmd: str) -> None:
+        pos = _required_positionals(_subparsers()[subcmd])
+        with pytest.raises(SystemExit) as exc:
+            main(["--all", subcmd, *pos])
+        assert exc.value.code == 2
+
+    def test_all_with_subcommand_and_json_emits_usage_envelope(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["--all", "--json", "propagate"])
+        assert exc.value.code == 2
+        env = json.loads(capsys.readouterr().out)
+        assert env["ok"] is False
+        assert env["error"]["kind"] == "usage"
+        assert env["error"]["code"] == 2
+
+    def test_all_after_subcommand_exits_2(self) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["propagate", "--all"])
+        assert exc.value.code == 2
+
+    @pytest.mark.parametrize(
+        ("argv", "expect_json_envelope"),
+        [
+            (["--json", "log"], True),
+            (["log", "--json"], True),
+            (["--json", "manpage"], True),
+            (["manpage", "--json"], False),
+            (["--json", "completions", "zsh"], True),
+            (["completions", "zsh", "--json"], False),
+            (["completions", "--json", "zsh"], False),
+        ],
+    )
+    def test_non_json_commands_reject_json(
+        self, argv: list[str], expect_json_envelope: bool, capsys
     ) -> None:
-        main_tip = repo.head
-        wt_plain = tmp_path / "wt-plain"
-        wt_yes = tmp_path / "wt-yes"
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2
+        out = capsys.readouterr().out
+        if expect_json_envelope:
+            env = json.loads(out)
+            assert env["ok"] is False
+            assert env["error"]["kind"] == "usage"
+            assert env["error"]["code"] == 2
+        else:
+            assert out == ""
 
-        main(["branch", str(wt_plain), "feat-plain", "--parent", "main", "--no-input"])
-        main(["branch", str(wt_yes), "feat-yes", "--parent", "main", "--no-input", "-y"])
+    def test_common_flags_attached_only_to_json_capable_commands(self) -> None:
+        for name, subparser in _subparsers().items():
+            opts = {opt for a in subparser._actions for opt in a.option_strings}
+            if name in self._NON_JSON:
+                assert "--json" not in opts
+                assert "--no-input" not in opts
+            else:
+                assert "--json" in opts
+                assert "--no-input" in opts
 
-        for branch, wt in (("feat-plain", wt_plain), ("feat-yes", wt_yes)):
-            assert wt.is_dir()
-            assert repo.git("rev-parse", branch) == main_tip
-            assert repo.git("config", f"branch.{branch}.tree-parent-branch") == "main"
-            assert repo.git("config", f"branch.{branch}.tree-fork-commit") == main_tip
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["--no-input", "log"],
+            ["--no-input", "manpage"],
+            ["manpage", "--no-input"],
+            ["--no-input", "completions", "zsh"],
+            ["completions", "zsh", "--no-input"],
+        ],
+    )
+    def test_non_json_commands_reject_no_input(self, argv: list[str], capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2
+        assert capsys.readouterr().out == ""
+
+    def test_log_does_not_steal_no_input(self) -> None:
+        args, unknown = _build_parser().parse_known_args(["log", "--no-input"])
+        assert args.command == "log"
+        assert args.no_input is False
+        assert unknown == ["--no-input"]

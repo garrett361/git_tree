@@ -52,7 +52,10 @@ def arguments(p: argparse.ArgumentParser) -> None:
         "git_heads",
     )
     p.add_argument(
-        "--force", action="store_true", help="Proceed even if worktree has uncommitted changes"
+        "--force",
+        action="store_true",
+        help="Rebuild even if the worktree or its submodules have uncommitted changes, a rebase "
+        "is in progress, or the worktree is too broken to inspect",
     )
     p.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
 

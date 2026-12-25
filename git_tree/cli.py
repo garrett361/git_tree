@@ -40,40 +40,38 @@ def cmd_manpage(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
     print(f"Installed man page to {dest}", file=sys.stderr)
 
 
+_NON_JSON_COMMANDS = frozenset({"log", "manpage", "completions"})
+
 _EPILOG = """\
 tree state (git config, no external files):
-  branch.<name>.tree-parent-branch   the branch it stacks on
-  branch.<name>.tree-fork-commit     where it forks from that parent
-  branch.<root>.remote               the tree's single remote (on the root)
+  branch.<name>.tree-parent-branch   branch it stacks on
+  branch.<name>.tree-fork-commit     commit where it forks from that parent
+  branch.<root>.remote               single remote for the tree (on the root)
 
-FOR AGENTS:
-  git tree --json    agent mode: exactly one JSON envelope on stdout, all diagnostics
-                     (git echoes, warnings) on stderr; implies --no-input, disables color.
-                     The forest query keeps its roots/cycles/orphans/branches keys (each
-                     branch also has rebase_in_progress). Mutations return a bare {ok:true}
-                     — re-query for post-op state (exceptions: push's `skipped`, and
-                     `skills` whose listing is a query and carries per-destination state).
-  -y, --yes          every subcommand except `log` (which forwards its arguments to
-                     `git log`) accepts -y/--yes; skips confirmation on
-                     propagate/rebase/push/remove/rebuild/detach and split --child,
-                     no effect on other subcommands; under --json a needed confirm
-                     returns kind=confirmation_required (re-run with -y; never
-                     auto-confirmed)
-  resume a conflict  resolve the files, `git add`, then re-run `git tree propagate <branch>`
-                     (the branch you were operating on); it finishes the interrupted rebase
-                     (editor disabled) and continues the cascade — no `git rebase --continue`
-  --no-input         never prompt; error instead of asking for a value
-  --dry-run          preview propagate/rebase/push/remove without mutating
-  --version          print git-tree <version>
-  exit codes         3 resumable conflict, 4 precondition/state, 5 not-a-tree-branch;
-                     error.kind is one of usage/conflict/precondition/not_a_tree_branch/error
-                     plus input_required/confirmation_required/lease_rejected/unresolved_conflicts
-                     /stale_fork
-  stale fork         a branch whose replay would open with its own copies of its parent's
-                     commits is refused (kind=stale_fork, forest field `stale_fork`); fix with
-                     `attach <parent> --fork <sha>` or `rebase <target> <branch> --fork <sha>`,
-                     or override with --allow-stale-fork
-  full contract      see AGENTS.md in the git-tree source repo
+exit codes (default error.kind; `log` exits with git's own code):
+  0  ok
+  1  error              other errors (git/OS failures and some refusals)
+  2  usage              invalid arguments or unsupported flag combination
+  3  conflict           resumable rebase conflict
+  4  precondition       state or safety gate refusal
+  5  not_a_tree_branch  target is not a tree branch this command can act on
+
+JSON contract (--json, accepted before or after any JSON-capable subcommand):
+  Emits one JSON object on stdout and routes diagnostics to stderr; implies
+  --no-input, disables color, and never auto-confirms (re-run with -y).
+  Argument-parsing usage errors print text only on stderr even under --json.
+  Success: {command, ok: true, ...}  (command is "tree" with no subcommand;
+           queries merge payload keys flat; mutations stay bare unless noted
+           in <cmd> -h).
+  Error: {command, ok: false, error: {kind, code, message, branches?, remedy?}}
+         Conflicts add error.branch, error.worktree, error.conflicted_files.
+  Specific error.kind values (beyond the exit-code defaults above):
+    input_required         interactive value required under --no-input/--json
+    confirmation_required  command needs confirmation; re-run with -y/--yes
+    lease_rejected         remote ref moved under --force-with-lease
+    unresolved_conflicts   unmerged files remain before continuing
+    stale_fork             replay range opens with copies of parent commits
+  Compatibility: ignore unknown fields; default-arm unknown error.kind values.
 """
 
 
@@ -132,36 +130,40 @@ def _build_parser() -> argparse.ArgumentParser:
         description=__doc__,
         epilog=_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
+    json_help = "Agent mode: emit one machine-readable JSON object on stdout (implies --no-input)"
+    no_input_help = "Never prompt; error (exit 4) if a value would be asked for interactively"
     parser.add_argument(
         "--all",
         action="store_true",
         help="With no subcommand, show all trees instead of just the current one",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Agent mode: emit one machine-readable JSON object on stdout (implies --no-input)",
-    )
-    parser.add_argument(
-        "--no-input",
-        action="store_true",
-        help="Never prompt; error (exit 4) if a value would be asked for interactively",
-    )
+    parser.add_argument("--json", action="store_true", help=json_help)
+    parser.add_argument("--no-input", action="store_true", help=no_input_help)
     parser.add_argument("--version", action="version", version=f"git-tree {_version()}")
     # Handler dispatch lives on the parser: the no-subcommand default is cmd_tree, and each
     # dispatchable subparser overrides it via set_defaults(func=...) below. main() calls args.func.
     parser.set_defaults(func=cmd_tree)
-    # --no-input is accepted both before the subcommand (top-level, above) and after it
-    # (via this shared parent). SUPPRESS on the parent copy means an absent flag leaves the
-    # top-level value intact instead of clobbering it with the subparser's default.
+    # --no-input and --json are accepted both before a JSON-capable subcommand (top-level, above)
+    # and after it (via this shared parent). SUPPRESS on the parent copy means an absent flag
+    # leaves the top-level value intact instead of clobbering it with the subparser's default.
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--no-input", action="store_true", default=argparse.SUPPRESS)
-    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    common.add_argument(
+        "--no-input", action="store_true", default=argparse.SUPPRESS, help=no_input_help
+    )
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=json_help)
     sub = parser.add_subparsers(dest="command")
 
     for spec in COMMANDS:
-        p = sub.add_parser(spec.name, help=spec.help, parents=[common])
+        parents = [] if spec.name in _NON_JSON_COMMANDS else [common]
+        p = sub.add_parser(
+            spec.name,
+            help=spec.help,
+            description=spec.description or spec.help,
+            parents=parents,
+            allow_abbrev=False,
+        )
         p.set_defaults(func=spec.handler)
         if spec.arguments is not None:
             spec.arguments(p)
@@ -169,14 +171,18 @@ def _build_parser() -> argparse.ArgumentParser:
     # These two set no func: main() dispatches them by name before the args.func path, because
     # they write non-envelope output to the real stdout and cmd_manpage needs the parser itself.
     completions_p = sub.add_parser(
-        "completions", help="Emit shell completion script", parents=[common]
+        "completions",
+        help="Emit shell completion script",
+        description="Emit a shell completion script for zsh or bash to stdout.",
+        allow_abbrev=False,
     )
     completions_p.add_argument("shell", choices=["zsh", "bash"], help="Shell type")
 
     manpage_p = sub.add_parser(
         "manpage",
         help="Emit a man page (roff); --install writes it to the man path",
-        parents=[common],
+        description="Emit a roff man page to stdout, or write it to the man path with --install.",
+        allow_abbrev=False,
     )
     manpage_p.add_argument(
         "--install",
@@ -191,20 +197,6 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         "directories",
     )
-
-    # Every subcommand except `log` (which forwards its arguments straight to `git log`) accepts
-    # -y/--yes so agents and scripts can share one argv shape across commands. Confirming commands
-    # keep their own definition and help; everywhere else it is a documented no-op.
-    for name, p in sub.choices.items():
-        if name == "log":
-            continue
-        if not any("-y" in a.option_strings or "--yes" in a.option_strings for a in p._actions):
-            p.add_argument(
-                "-y",
-                "--yes",
-                action="store_true",
-                help="No-op (this command never prompts for confirmation)",
-            )
     return parser
 
 
@@ -214,19 +206,25 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
     if unknown and args.command != "log":
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     if args.command == "log":
+        before_sep = unknown[: unknown.index("--")] if "--" in unknown else unknown
+        if "--json" in before_sep:
+            args.json = True
         args.extra = unknown
 
     agent = args.json
     _set_color_disabled(agent)
     try:
+        if args.all and args.command is not None:
+            raise TreeError("`--all` is only valid with no subcommand.", code=2)
+        if args.command in _NON_JSON_COMMANDS and agent:
+            hint = "; query state with `git tree --json`" if args.command == "log" else ""
+            raise TreeError(f"`git tree {args.command}` has no JSON form{hint}.", code=2)
+        if args.command in _NON_JSON_COMMANDS and args.no_input:
+            raise TreeError(f"`git tree {args.command}` does not accept `--no-input`.", code=2)
         if args.command == "manpage":
             cmd_manpage(args, parser)
         elif args.command == "completions":
             cmd_completions(args)
-        elif args.command == "log" and agent:
-            raise TreeError(
-                "`git tree log` has no JSON form; query state with `git tree --json`.", code=2
-            )
         else:
             handler = args.func
             data = handler(args)

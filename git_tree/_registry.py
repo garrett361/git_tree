@@ -20,6 +20,7 @@ class Command:
     help: str
     handler: Callable[[argparse.Namespace], object]
     arguments: Callable[[argparse.ArgumentParser], None] | None
+    description: str | None = None
 
 
 COMMANDS: list[Command] = []
@@ -29,6 +30,7 @@ def subcommand(
     name: str,
     help: str,
     *,
+    description: str | None = None,
     arguments: Callable[[argparse.ArgumentParser], None] | None = None,
 ) -> Callable[[F], F]:
     """Register a handler as a subcommand. Importing the defining module is what runs this,
@@ -39,7 +41,7 @@ def subcommand(
         # so catch it here instead.
         if any(c.name == name for c in COMMANDS):
             raise RuntimeError(f"duplicate subcommand: {name}")
-        COMMANDS.append(Command(name, help, fn, arguments))
+        COMMANDS.append(Command(name, help, fn, arguments, description=description))
         return fn
 
     return decorate
