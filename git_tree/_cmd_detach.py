@@ -41,7 +41,7 @@ def cmd_detach(args: argparse.Namespace) -> None:
     branch = args.branch or current_branch()
     parent = _get_tree_parent(branch)
     if not parent:
-        raise TreeError(f"{branch} is not in the tree.", code=5)
+        raise TreeError(f"Branch '{branch}' is not in the tree.", code=5)
 
     # detach is the recovery path for hand-edited cyclic config; discover() prunes cycles and
     # returns a usable graph, so the normal child lookup and subtree preview work here too.
@@ -49,9 +49,9 @@ def cmd_detach(args: argparse.Namespace) -> None:
     warn_graph_diagnostics(graph)
     children = graph.children_of.get(branch, [])
 
-    print(f"Detaching {branch} from {parent}.", file=sys.stderr)
+    print(f"Detaching '{branch}' from '{parent}'.", file=sys.stderr)
     if children:
-        print(f"{branch} has children — they will form a separate tree:", file=sys.stderr)
+        print(f"Branch '{branch}' and its children will form a separate tree:", file=sys.stderr)
         print(format_tree(graph, root=branch, stream=sys.stderr), file=sys.stderr)
 
     if not _proceed(args, "Proceed?"):
@@ -64,13 +64,13 @@ def cmd_detach(args: argparse.Namespace) -> None:
     if children:
         _carry_remote_to_root(root_of(graph, branch), branch)
     _unset_tree_config(branch)
-    print(f"Detached {branch} (was child of {parent})", file=sys.stderr)
+    print(f"Detached '{branch}' (was child of '{parent}')", file=sys.stderr)
 
     if children:
         graph = discover()
         other_roots = [r for r in roots(graph) if r != branch]
         if other_roots:
-            print("\nRemaining tree(s):", file=sys.stderr)
+            print("Remaining tree(s):", file=sys.stderr)
             print(
                 "\n\n".join(format_tree(graph, root=r, stream=sys.stderr) for r in other_roots),
                 file=sys.stderr,

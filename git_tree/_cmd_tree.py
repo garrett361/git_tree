@@ -46,7 +46,7 @@ def cmd_tree(args: argparse.Namespace) -> dict | None:
         print("\n\n".join(blocks))
     elif not all_roots:
         print(
-            "  (no tree-branches registered — use `git tree attach` or `git tree branch`)",
+            "No tree-branches registered. Use `git tree attach` or `git tree branch`.",
             file=sys.stderr,
         )
     else:

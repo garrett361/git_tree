@@ -304,8 +304,9 @@ class TestDetach:
         assert roots(graph) == ["main", "mid"]
 
         err = capsys.readouterr().err
-        assert "they will form a separate tree" in err
-        assert "leaf" in err
+        assert "Detaching 'mid' from 'main'." in err
+        assert "Branch 'mid' and its children will form a separate tree" in err
+        assert "└── 'leaf'" in err
         assert "Remaining tree(s):" in err
         assert "topic" in err  # still under main
 
@@ -323,8 +324,8 @@ class TestDetach:
 
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "cycle" in captured.err
-        assert "Detached a (was child of b)" in captured.err
+        assert "'a' → 'b' → 'a'" in captured.err
+        assert "Detached 'a' (was child of 'b')" in captured.err
 
         assert self._branch_config(repo, "a").returncode != 0  # a's tree config is unset
         graph = discover()  # no longer raises; the cycle is broken

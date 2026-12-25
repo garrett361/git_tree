@@ -279,10 +279,10 @@ def _register_child(
     handle the self/cycle checks."""
     base = fork or _merge_base(parent, child)
     if not base:
-        raise TreeError(f"No common history between {parent} and {child}.", code=4)
+        raise TreeError(f"No common history between '{parent}' and '{child}'.", code=4)
     is_ancestor = git_ok("merge-base", "--is-ancestor", parent, child)
     if warn_if_not_descendant and not is_ancestor and base != git("rev-parse", parent):
-        print(f"Warning: {child} does not appear to descend from {parent}.", file=sys.stderr)
+        print(f"Warning: '{child}' does not appear to descend from '{parent}'.", file=sys.stderr)
     git("config", f"branch.{child}.tree-parent-branch", parent)
     _set_fork_commit(child, base)
 
@@ -290,13 +290,13 @@ def _register_child(
 def current_branch() -> str:
     proc = _run("git", "rev-parse", "--abbrev-ref", "HEAD", check=False)
     if proc.returncode != 0:
-        msg = proc.stderr.strip() if proc.stderr else "not on a branch"
-        raise TreeError(f"fatal: {msg}")
+        stderr = proc.stderr.removesuffix("\n")
+        raise TreeError(f"Could not determine the current branch.\n{stderr}")
     name = proc.stdout.strip()
     if name == "HEAD":
         # Detached HEAD: rev-parse --abbrev-ref prints the literal "HEAD".
         # Don't let callers operate on (or write config for) a branch named HEAD.
-        raise TreeError("fatal: not on a branch (detached HEAD)", code=4)
+        raise TreeError("Not on a branch (detached HEAD).", code=4)
     return name
 
 
@@ -507,7 +507,7 @@ def _foreign_rebase_phrase(reason: ForeignRebase, parent: str | None) -> str:
         case ForeignRebase.UNREADABLE_BASE:
             return "its base cannot be read (a `git am` records none)"
         case ForeignRebase.UNRELATED_BASE:
-            return f"its base is neither {parent} nor an ancestor of it"
+            return f"its base is neither '{parent}' nor an ancestor of it"
 
 
 def _is_git_tree_rebase(cwd: Path, parent: str | None) -> bool:
@@ -597,9 +597,9 @@ def _init_submodules_or_warn(path: str) -> None:
     """Init submodules after creating a worktree; warn (don't fail) if it didn't complete — the
     branch/worktree itself was created, so this is a follow-up the user can finish by hand."""
     if not _init_submodules(Path(path)):
+        cmd = shlex.join(["git", "-C", path, "submodule", "update", "--init", "--recursive"])
         print(
-            f"Warning: submodule init did not complete (see output above); run "
-            f"`git submodule update --init --recursive` in {path}.",
+            f"Warning: submodule init did not complete (see output above); run `{cmd}`.",
             file=sys.stderr,
         )
 
@@ -630,9 +630,9 @@ def _force_remove_worktree(path: Path, branch: str) -> None:
             or dot_git.is_symlink()
             or not dot_git.is_file()
         ):
-            raise TreeError(f"Could not verify {path} as an unlocked linked worktree for {branch}.")
+            raise TreeError(f"Cannot verify {path} as an unlocked linked worktree for '{branch}'.")
         shutil.rmtree(path)
     except (OSError, subprocess.CalledProcessError, UnicodeError) as err:
         raise TreeError(f"Could not remove worktree {path}: {err}") from err
     if not git_echo_ok("worktree", "remove", str(path)):
-        raise TreeError(f"Could not fully deregister worktree {path} for {branch}.")
+        raise TreeError(f"Could not fully deregister worktree {path} for '{branch}'.")

@@ -46,6 +46,8 @@ parents before children, skipping a branch's descendants if it fails so a partia
 Do it before any `gh` call: `gh stack link` pushes branch-name arguments itself, and pushing first
 makes that a no-op, leaving git-tree the only thing that writes remote refs.
 
+If a lease is rejected, stop before creating PRs. Fetch and inspect every branch in the push. Reconcile remote commits by rebasing or merging before pushing again. Fetching advances the lease, so a blind retry can overwrite those commits.
+
 ## 3. Propose every title and body, then wait
 
 Draft, for each branch bottom-up:

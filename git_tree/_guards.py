@@ -39,7 +39,7 @@ def _refuse_main_worktree(branches: list[str], graph: Graph) -> None:
     for branch in branches:
         if graph.main_worktree and graph.worktree_of.get(branch) == graph.main_worktree:
             raise TreeError(
-                f"{branch} is checked out in the main worktree ({graph.main_worktree}). "
+                f"Branch '{branch}' is checked out in the main worktree ({graph.main_worktree}). "
                 "Check out another branch in the main worktree first.",
                 code=4,
                 branches=[branch],
@@ -47,10 +47,10 @@ def _refuse_main_worktree(branches: list[str], graph: Graph) -> None:
 
 
 class DirtKind(StrEnum):
-    DIRTY = "uncommitted changes"
-    BAD_GITMODULES = "unreadable .gitmodules"
-    UNREADABLE_SUBMODULE = "cannot inspect submodule"
-    STATUS_FAILED = "cannot verify git status"
+    DIRTY = "Uncommitted changes"
+    BAD_GITMODULES = "Unreadable .gitmodules"
+    UNREADABLE_SUBMODULE = "Cannot inspect submodule"
+    STATUS_FAILED = "Cannot verify git status"
 
 
 @dataclass(frozen=True)
@@ -124,7 +124,7 @@ def _require_worktrees(branches: list[str], graph: Graph) -> None:
         return
     lines = ["These branches need worktrees before this operation can proceed:"]
     for b in missing:
-        lines.append(f"  {b}")
+        lines.append(f"  '{b}'")
     lines.append("\nAdd worktrees with: git worktree add <path> <branch>")
     raise TreeError("\n".join(lines), code=4, branches=missing)
 
@@ -171,7 +171,7 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
     if pending:
         raise TreeError(
             "These branches have an operation in progress that rebasing would discard:\n"
-            + "\n".join(f"  {b}  (a {op} is in progress in: {wt})" for b, wt, op in pending)
+            + "\n".join(f"  '{b}'  (a {op} is in progress in: {wt})" for b, wt, op in pending)
             + "\n\nFinish or abort it there, then re-run.",
             code=4,
             branches=[b for b, _, _ in pending],
@@ -179,9 +179,9 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
     if unresolved and not foreign:
         lines = [
             "Resolve the conflicts and `git add` them, then re-run:",
-            f"    {' '.join(resume_cmd)}",
+            f"    {shlex.join(resume_cmd)}",
         ]
-        lines += [f"  {b}  (in: {wt})" for b, wt in unresolved]
+        lines += [f"  '{b}'  (in: {wt})" for b, wt in unresolved]
         raise TreeError(
             "\n".join(lines),
             code=4,
@@ -191,11 +191,11 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
     if foreign or unresolved:
         lines = ["These branches are not in a clean state:"]
         lines += [
-            f"  {b}  (a rebase not started by git-tree is in progress — resolve or "
+            f"  '{b}'  (a rebase not started by git-tree is in progress; resolve or "
             f"`git rebase --abort` in: {wt})"
             for b, wt in foreign
         ]
-        lines += [f"  {b}  (unresolved conflicts — resolve in: {wt})" for b, wt in unresolved]
+        lines += [f"  '{b}'  (unresolved conflicts; resolve in: {wt})" for b, wt in unresolved]
         raise TreeError("\n".join(lines), code=4, branches=[b for b, _ in foreign + unresolved])
 
 
@@ -206,10 +206,10 @@ def _require_common_history(pairs: list[tuple[str, str]]) -> None:
         return
     if len(disjoint) == 1:
         b, p = disjoint[0]
-        raise TreeError(f"No common history between {p} and {b}.", code=4, branches=[b])
+        raise TreeError(f"No common history between '{p}' and '{b}'.", code=4, branches=[b])
     lines = ["No common history between these branches and their parents:"]
     for b, p in disjoint:
-        lines.append(f"  {b}  (parent: {p})")
+        lines.append(f"  '{b}'  (parent: '{p}')")
     raise TreeError("\n".join(lines), code=4, branches=[b for b, _ in disjoint])
 
 
@@ -273,7 +273,7 @@ def _require_fresh_forks(
             remedy = ["git", "-C", str(info.worktree), "tree", "attach", parent, "--fork", boundary]
             fix = f"{shlex.join(remedy)}, then re-run"
         lines += [
-            f"  {b}: its first {copies} commits copy commits {parent} already has, so the "
+            f"  '{b}': its first {copies} commits copy commits '{parent}' already has, so the "
             f"replay would be {replay_now} commits instead of {replay_fixed}.",
             f"    fix: {fix}",
         ]
@@ -303,7 +303,7 @@ def _require_healthy_submodules(branches: list[str], graph: Graph) -> None:
             # an unreadable .gitmodules rather than blocking a cascade. The rebase itself will
             # surface any real submodule problem.
             print(
-                f"Warning: skipping submodule health check for {b}: {err.message}",
+                f"Warning: skipping submodule health check for '{b}': {err.message}",
                 file=sys.stderr,
             )
             continue
@@ -314,7 +314,7 @@ def _require_healthy_submodules(branches: list[str], graph: Graph) -> None:
         return
     lines = ["These branches have corrupted submodule state:"]
     for b, sub_path in unhealthy:
-        lines.append(f"  {b}  (submodule: {sub_path})")
+        lines.append(f"  '{b}'  (submodule: {sub_path})")
     lines.append("\nFix with: git tree rebuild <branch>")
     raise TreeError("\n".join(lines), code=4)
 
@@ -349,14 +349,15 @@ def _require_initialized_submodules(worktree: Path, commit: str, branch: str) ->
     if not uninitialized and not corrupted:
         return
     lines = [
-        f"{worktree} cannot be rewound: submodule.recurse is set, so `git reset --hard` will "
+        f"Cannot rewind {worktree}: submodule.recurse is set, so `git reset --hard` will "
         f"recurse into submodules that {commit[:12]} records, and these are not usable:"
     ]
     lines += [f"  {p}  (uninitialized)" for p in uninitialized]
     lines += [f"  {p}  (corrupted .git pointer)" for p in corrupted]
     lines.append("\nIt would fail partway and leave the worktree half-rewound. Fix with:")
     if uninitialized:
-        lines.append(f"  git -C {worktree} submodule update --init --recursive")
+        path = shlex.quote(str(worktree))
+        lines.append(f"  git -C {path} submodule update --init --recursive")
     if corrupted:
-        lines.append(f"  git tree rebuild {branch}")
+        lines.append(f"  {shlex.join(['git', 'tree', 'rebuild', branch])}")
     raise TreeError("\n".join(lines), code=4)

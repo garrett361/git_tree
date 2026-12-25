@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 from git_tree._cmd_split import cmd_split
@@ -292,7 +294,27 @@ class TestSplitChild:
         assert "branch refs/heads/later" in repo.git("worktree", "list", "--porcelain")
         assert (tmp_path / "wt-later").exists()
 
-    def test_child_reparents_all_children(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_failed_reset_quotes_both_undo_commands(self, repo: RepoHelper, monkeypatch) -> None:
+        first, _, tip = self._feature(repo)
+        repo.checkout("main")
+        wt = repo.worktree("feature", "work café")
+        monkeypatch.chdir(wt)
+        lock = repo.git("rev-parse", "--git-path", "index.lock", cwd=wt)
+        (wt / lock).touch()
+        name = "Sam's-topic"
+
+        with pytest.raises(TreeError) as exc:
+            cmd_split(_ns(child=True, after=first, name=name, no_worktree=True))
+
+        assert repo.git("rev-parse", name) == tip
+        reset, delete = exc.value.message.splitlines()[-2:]
+        prefix = ["git", "-C", str(wt)]
+        assert shlex.split(reset) == [*prefix, "reset", "--hard", "--no-recurse-submodules", tip]
+        assert shlex.split(delete) == [*prefix, "branch", "-D", name]
+
+    def test_child_reparents_all_children(
+        self, repo: RepoHelper, monkeypatch, no_fzf, capsys
+    ) -> None:
         c1, _c2, c3 = self._feature(repo)
         # topic forked at the tip (above the split); side forked early (below the split).
         repo.git("branch", "topic", c3)
@@ -311,6 +333,10 @@ class TestSplitChild:
         monkeypatch.setattr("builtins.input", _no_prompt)
         cmd_split(_ns(child=True, after=c1, name="later", no_worktree=True))
 
+        err = capsys.readouterr().err
+        assert "'feature' (1 commits) → keeps the work" in err
+        assert "'later' (2 commits) → new child branch" in err
+        assert "Reparented onto 'later': 'side', 'topic'" in err
         graph = discover()
         # Both children follow the new branch (which keeps the old tip + full history).
         assert graph.parent_of["topic"] == "later"

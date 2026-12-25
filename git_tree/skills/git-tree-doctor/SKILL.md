@@ -39,9 +39,7 @@ detection is wrong, re-run the refused command with `--allow-stale-fork`.
 
 ## `orphaned_parent: <name>`
 
-The configured parent no longer exists, so the edge was dropped. **Repair the edge first.**
-`git tree rebase` cannot do it: it reads the configured old parent straight from git config and
-fails with `Old parent <name> does not exist.` before touching anything.
+The configured parent no longer exists, so the edge was dropped. **Repair the edge first.** `git tree rebase` reads the old parent from git config and fails with `Old parent '<name>' does not exist.` before touching anything.
 
 Ask which branch it should hang from, then repair the edge:
 
@@ -122,7 +120,7 @@ each resolution, before running any git-tree command over that branch.
 - `Not on a tree-branch.`: the branch was never registered. Use `git tree --json` for the forest,
   or register the branch you are on with `git tree attach <parent>`. (`git tree branch` does not
   do this: it creates or adopts a *child* branch at a new worktree path.)
-- `confirmation required; pass -y/--yes`: expected under `--json`, which never prompts. Re-run
-  with `-y`. Resume commands are the exception and need no `-y`.
+- Expect `Confirmation required. Pass -y/--yes.` under `--json`, which never prompts. Re-run with `-y`. Resume commands need no `-y`.
+- On `lease_rejected`, fetch and inspect every branch in the push. Rebase or merge to preserve remote commits before pushing again. Fetching advances the lease, so retrying blindly can overwrite those commits.
 - `(stale - run propagate first)` from `push`: the branch is behind its parent. Propagate, then
   push.

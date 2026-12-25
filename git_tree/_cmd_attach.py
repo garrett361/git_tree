@@ -64,16 +64,16 @@ def cmd_attach(args: argparse.Namespace) -> None:
     # of reaching _register_child and being reported as "No common history".
     if not local_branch_exists(parent):
         raise TreeError(
-            f"'{parent}' is not a local branch; git-tree can only attach to a local branch. "
-            f"Create it first, or pick an existing branch.",
+            f"Target '{parent}' is not a local branch. Create it first, "
+            "or pick an existing branch.",
             code=4,
         )
 
     if parent == branch:
-        raise TreeError(f"Cannot attach {branch} to itself.", code=4)
+        raise TreeError(f"Cannot attach '{branch}' to itself.", code=4)
     if _would_cycle(branch, parent):
         raise TreeError(
-            f"Cannot attach {branch} to {parent}: {parent} descends from {branch} "
+            f"Cannot attach '{branch}' to '{parent}': '{parent}' descends from '{branch}' "
             f"in the tree (would create a cycle).",
             code=4,
         )
@@ -91,8 +91,8 @@ def cmd_attach(args: argparse.Namespace) -> None:
                 kept_fork = recorded
         _register_child(branch, parent, fork=kept_fork)
         kept_note = f" (kept fork {kept_fork[:9]})" if kept_fork else ""
-        print(f"Attached {branch} to {parent}{kept_note}", file=sys.stderr)
+        print(f"Attached '{branch}' to '{parent}'{kept_note}", file=sys.stderr)
         return
     fork = _resolve_fork_arg(branch, args.fork)
     _register_child(branch, parent, fork=fork, warn_if_not_descendant=False)
-    print(f"Attached {branch} to {parent} (fork {fork[:9]})", file=sys.stderr)
+    print(f"Attached '{branch}' to '{parent}' (fork {fork[:9]})", file=sys.stderr)

@@ -102,7 +102,7 @@ class TestPropagate:
         with pytest.raises(ConflictError) as exc:
             cmd_propagate(_ns())
 
-        assert "CONFLICT" in exc.value.message
+        assert exc.value.message.startswith("Conflict while rebasing 'b' onto 'main'.")
         # The message must point the user at the single-command resume, not leave them
         # stranded to run raw git plus a follow-up propagate.
         assert "git tree propagate" in exc.value.message
@@ -372,8 +372,8 @@ class TestPropagateFromDetachedHead:
         strict=True,
         reason="propagate is the resume verb, and the obvious place to type it is the worktree "
         "that just stopped on a conflict, where a rebase has left HEAD detached. current_branch() "
-        "refuses there with a bare `fatal: not on a branch (detached HEAD)` (exit 4) and says "
-        "nothing about resuming. cmd_rebase already handles this exact case at _cmd_rebase.py:52, "
+        "refuses there with `Not on a branch (detached HEAD).` (exit 4) and says "
+        "nothing about resuming. cmd_rebase already handles this exact case, "
         "recovering the branch with _active_rebase_branch() and naming `git tree propagate "
         "<stuck>`. Fix: do the same in cmd_propagate when args.branch is None and "
         "current_branch() raises, guarded by git_ok('rev-parse', '--git-dir') so a non-repo cwd "

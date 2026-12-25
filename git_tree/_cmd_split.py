@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -40,12 +41,12 @@ def _resolve_split_point(after: str, old_fork: str | None) -> str:
     TreeError if it doesn't resolve or falls outside that range."""
     resolved = _resolve_commit(after)
     if not resolved:
-        raise TreeError(f"--after: '{after}' is not a valid commit.", code=4)
+        raise TreeError(f"Option --after '{after}' is not a valid commit.", code=4)
     if not git_ok("merge-base", "--is-ancestor", resolved, "HEAD"):
-        raise TreeError(f"--after: {after} is not an ancestor of HEAD.", code=4)
+        raise TreeError(f"Option --after '{after}' is not an ancestor of HEAD.", code=4)
     if old_fork is not None and git_ok("merge-base", "--is-ancestor", resolved, old_fork):
         raise TreeError(
-            f"--after: {after} is at or below this branch's fork point; "
+            f"Option --after '{after}' is at or below this branch's fork point; "
             f"pick a commit unique to this branch.",
             code=4,
         )
@@ -61,7 +62,7 @@ def _worktree_choice(args: argparse.Namespace, name: str) -> str:
     if args.no_worktree:
         return ""
     _require_input(args, "worktree choice", "--worktree PATH or --no-worktree")
-    reply = _prompt(f"Create worktree for {name}? [path / N]: ") or ""
+    reply = _prompt(f"Create worktree for '{name}'? [path / N]: ") or ""
     return "" if reply.lower() == "n" else reply
 
 
@@ -86,7 +87,7 @@ def _add_split_worktree(worktree_path: str, name: str, *, init_submodules: bool 
         print(
             f"Warning: could not create worktree at {worktree_path} "
             f"(the split itself succeeded; add one later with "
-            f"`git worktree add <path> {name}`).",
+            f"`git worktree add <path> {shlex.quote(name)}`).",
             file=sys.stderr,
         )
 
@@ -116,7 +117,7 @@ def _split_child(
     st = _worktree_status(top)
     if st.staged or st.modified or st.conflicted:
         raise TreeError(
-            f"{branch} has uncommitted changes; --child rewinds the worktree to the split "
+            f"Branch '{branch}' has uncommitted changes. --child rewinds to the split "
             f"commit. Commit or stash them first.",
             code=4,
         )
@@ -125,7 +126,7 @@ def _split_child(
     # which detaches HEAD and so never reaches here, these keep HEAD attached.
     if (op := _pending_sequencer_op(top)) is not None:
         raise TreeError(
-            f"{branch} has a {op} in progress in {top}; --child rewinds the worktree and would "
+            f"Branch '{branch}' has a {op} in progress in {top}. The rewind would "
             f"discard it. Finish or abort it first.",
             code=4,
         )
@@ -137,7 +138,7 @@ def _split_child(
     upstream = git("rev-parse", "--verify", "--quiet", f"{branch}@{{upstream}}", check=False)
     if upstream and not git_ok("merge-base", "--is-ancestor", upstream, commit_hash):
         print(
-            f"Warning: {branch} is pushed; rewinding past its upstream. The remote will "
+            f"Warning: '{branch}' is pushed; rewinding past its upstream. The remote will "
             f"diverge until your next `git tree push`.",
             file=sys.stderr,
         )
@@ -148,8 +149,8 @@ def _split_child(
     moved_count = len(git_lines("log", "--oneline", f"{commit_hash}..{old_head}"))
     if not _proceed(
         args,
-        f"Rewind {branch} to the split commit (git reset --hard) and move its {moved_count} "
-        f"later commit(s) onto {new_name}?",
+        f"Rewind '{branch}' to the split commit (git reset --hard) and move its {moved_count} "
+        f"later commit(s) onto '{new_name}'?",
     ):
         return
 
@@ -162,11 +163,12 @@ def _split_child(
         # residue but the half-applied rewind is the one that confuses. The undo disables
         # submodule recursion, since recursion is the likeliest reason the reset just failed and
         # an undo that re-trips it is no undo at all.
+        prefix = shlex.join(["git", "-C", str(top)])
         raise TreeError(
-            f"Failed to rewind {branch} to {commit_hash} (see output above). '{new_name}' was "
+            f"Failed to rewind '{branch}' to {commit_hash} (see output above). '{new_name}' was "
             f"created at the old tip, and the reset may have partially applied. To undo both:\n"
-            f"  git -C {top} reset --hard --no-recurse-submodules {old_head}\n"
-            f"  git -C {top} branch -D {new_name}"
+            f"  {prefix} reset --hard --no-recurse-submodules {shlex.quote(old_head)}\n"
+            f"  {prefix} branch -D {shlex.quote(new_name)}"
         )
 
     # New child hangs off `branch` (now at the split); `branch` keeps its own parent/fork.
@@ -183,11 +185,12 @@ def _split_child(
     kept_range = f"{old_fork}..{commit_hash}" if old_fork is not None else commit_hash
     kept = git_lines("log", "--oneline", kept_range)
     moved = git_lines("log", "--oneline", f"{commit_hash}..{old_head}")
-    print("\nSplit complete:", file=sys.stderr)
-    print(f"  {branch} ({len(kept)} commits) → keeps the work up to the split", file=sys.stderr)
-    print(f"  {new_name} ({len(moved)} commits) → new child branch", file=sys.stderr)
+    print("Split complete:", file=sys.stderr)
+    print(f"  '{branch}' ({len(kept)} commits) → keeps the work up to the split", file=sys.stderr)
+    print(f"  '{new_name}' ({len(moved)} commits) → new child branch", file=sys.stderr)
     if children:
-        print(f"  reparented onto {new_name}: {', '.join(children)}", file=sys.stderr)
+        names = ", ".join(f"'{c}'" for c in children)
+        print(f"  Reparented onto '{new_name}': {names}", file=sys.stderr)
 
 
 def arguments(p: argparse.ArgumentParser) -> None:
@@ -236,7 +239,7 @@ def cmd_split(args: argparse.Namespace) -> None:
     old_fork: str | None
     if parent:
         if not local_branch_exists(parent):
-            raise TreeError(f"Parent {parent} does not exist.", code=4)
+            raise TreeError(f"Parent '{parent}' does not exist.", code=4)
         _require_common_history([(branch, parent)])
         old_fork = _get_fork_commit(branch, parent)
         commits = git_lines("log", "--oneline", "--reverse", f"{old_fork}..HEAD")
@@ -255,7 +258,7 @@ def cmd_split(args: argparse.Namespace) -> None:
     else:
         _require_input(args, "split commit", "--after COMMIT")
         header = (
-            f"Select the last commit to keep on {branch}"
+            f"Select the last commit to keep on '{branch}'"
             if child_mode
             else "Select the last commit for the new parent branch"
         )
@@ -296,6 +299,6 @@ def cmd_split(args: argparse.Namespace) -> None:
     split_range = f"{old_fork}..{commit_hash}" if old_fork is not None else commit_hash
     split_commits = git_lines("log", "--oneline", split_range)
     remaining = git_lines("log", "--oneline", f"{commit_hash}..HEAD")
-    print("\nSplit complete:", file=sys.stderr)
-    print(f"  {parent_name} ({len(split_commits)} commits) → new parent branch", file=sys.stderr)
-    print(f"  {branch} ({len(remaining)} commits) → now child of {parent_name}", file=sys.stderr)
+    print("Split complete:", file=sys.stderr)
+    print(f"  '{parent_name}' ({len(split_commits)} commits) → new parent branch", file=sys.stderr)
+    print(f"  '{branch}' ({len(remaining)} commits) → child of '{parent_name}'", file=sys.stderr)

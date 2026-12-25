@@ -48,7 +48,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
         # Naming a branch that doesn't exist would otherwise surface as "not a tree-branch",
         # which reads as a tree problem rather than the typo it is.
         if not local_branch_exists(branch):
-            raise TreeError(f"No such branch: {branch}", code=4)
+            raise TreeError(f"No such branch: '{branch}'.", code=4)
     else:
         branch = current_branch()
     graph = discover()
@@ -58,7 +58,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
     # branch like `main` can never force-push it to the branch's own `branch.remote`.
     if branch not in graph.parent_of and branch not in graph.children_of:
         raise TreeError(
-            f"{branch} is not a tree-branch." if args.branch else "Not on a tree-branch.",
+            f"Branch '{branch}' is not a tree-branch." if args.branch else "Not on a tree-branch.",
             code=5,
         )
 
@@ -74,7 +74,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
         remedy = [*config, remotes[0]] if len(remotes) == 1 else None
         fix = shlex.join(remedy) if remedy else f"{shlex.join(config)} <remote>"
         raise TreeError(
-            f"root tree-branch '{root}' has no remote configured (set it with `{fix}`)",
+            f"Root tree-branch '{root}' has no remote configured (set it with `{fix}`).",
             code=4,
             remedy=None if args.dry_run else remedy,
         )
@@ -124,13 +124,13 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
     print(f"Pushing to {root_remote} (--force-with-lease):", file=sys.stderr)
     for b in push_set:
         if b in stale:
-            print(f"  {b}  (stale - run propagate first)", file=sys.stderr)
+            print(f"  '{b}'  (stale - run propagate first)", file=sys.stderr)
         elif b in blocked:
-            print(f"  {b}  (skipped - ancestor not pushed)", file=sys.stderr)
+            print(f"  '{b}'  (skipped - ancestor not pushed)", file=sys.stderr)
         elif b in new_roots:
-            print(f"  {b}  (new)", file=sys.stderr)
+            print(f"  '{b}'  (new)", file=sys.stderr)
         else:
-            print(f"  {b}  [{ahead.get(b, 0)} ahead]", file=sys.stderr)
+            print(f"  '{b}'  [{ahead.get(b, 0)} ahead]", file=sys.stderr)
     print(file=sys.stderr)
 
     if args.dry_run or not _proceed(args, "Proceed?"):
@@ -160,19 +160,19 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
     print(file=sys.stderr)
     print("Results:", file=sys.stderr)
     for name, status in results:
-        print(f"  {name}: {status}", file=sys.stderr)
+        print(f"  '{name}': {status}", file=sys.stderr)
 
     if failed:
-        # A push that fails must not exit 0 (latent bug). A lease rejection means the remote
-        # advanced — fetch + propagate, then retry — which is distinct from a transport/hook
-        # failure, so an agent gets a specific `kind`.
         hint = (
-            " (lease rejected: the remote moved — fetch, `git tree propagate`, then retry)"
+            " The remote moved and git rejected the lease. Fetch and inspect every branch "
+            "you plan to push. Reconcile changes by rebasing or merging before retrying. "
+            "Fetching advances the lease, so a blind retry can overwrite remote commits."
             if lease_rejected
             else ""
         )
+        names = ", ".join(f"'{b}'" for b in failed)
         raise TreeError(
-            f"push failed for: {', '.join(failed)}{hint}",
+            f"Push failed for {names}.{hint}",
             code=4 if lease_rejected else 1,
             kind=ErrorKind.LEASE_REJECTED if lease_rejected else None,
             branches=failed,

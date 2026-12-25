@@ -65,7 +65,7 @@ class TestLog:
         assert exc.value.code == 5
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert captured.err.strip() == "Not on a tree-branch."
+        assert captured.err.strip() == "error: Not on a tree-branch."
 
         repo.git("checkout", "-b", "scratch")
         with pytest.raises(SystemExit) as exc:
@@ -73,7 +73,7 @@ class TestLog:
         assert exc.value.code == 5
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert captured.err.strip() == "Not on a tree-branch."
+        assert captured.err.strip() == "error: Not on a tree-branch."
 
     def test_follows_current_branch_root(self, repo: RepoHelper, capture) -> None:
         # Two trees with non-overlapping messages. `release` forks before main's unique
@@ -102,7 +102,7 @@ class TestLog:
         assert exc.value.code == 5
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert captured.err.strip() == "Not on a tree-branch."
+        assert captured.err.strip() == "error: Not on a tree-branch."
 
     def test_flags_without_separator(self, repo: RepoHelper, capture) -> None:
         """git tree log --graph should work without requiring '--'."""

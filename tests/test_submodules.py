@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 from pathlib import Path
 
@@ -71,7 +72,7 @@ class TestRebuild:
 
         with pytest.raises(TreeError) as exc:
             cmd_rebuild(self._ns("child", force=False))
-        assert "uncommitted changes" in exc.value.message
+        assert "Uncommitted changes" in exc.value.message
 
         cmd_rebuild(self._ns("child", force=True))
         assert wt.exists()
@@ -96,14 +97,15 @@ class TestRebuild:
         # branch looks worktree-less. rebuild can't recreate it in place; it must point the user
         # at recovery instead of the misleading "nothing to rebuild".
         repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        wt = repo.worktree("child", str(tmp_path / "work café"))
         shutil.rmtree(wt)
 
         with pytest.raises(TreeError) as exc:
             cmd_rebuild(self._ns("child"))
         assert exc.value.code == 4
         assert "git worktree prune" in exc.value.message
-        assert "git worktree add" in exc.value.message and "child" in exc.value.message
+        command = exc.value.message.splitlines()[-1]
+        assert shlex.split(command) == ["git", "worktree", "add", str(wt), "child"]
 
 
 class TestRemoveSubmodule:
@@ -142,7 +144,7 @@ class TestRemoveSubmodule:
         with pytest.raises(TreeError) as exc:
             cmd_remove(self._ns(force=False))
         assert exc.value.code == 4
-        assert "uncommitted changes" in exc.value.message
+        assert "Uncommitted changes" in exc.value.message
         assert wt.exists()
 
     def test_dirty_submodule_refuses_even_with_ignore_config(
@@ -915,7 +917,7 @@ class TestSubmoduleInitFailure:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert "Warning: submodule init did not complete" in captured.err
-        assert "Created branch child" in captured.err  # branch creation still succeeded
+        assert "Created branch 'child'" in captured.err  # branch creation still succeeded
         assert Path(wt_path).exists()
 
 
@@ -963,7 +965,7 @@ class TestUnparseableGitmodules:
         wt = self._repo_with_bad_gitmodules(repo, tmp_path)
         main(["propagate", "main", "--dry-run"])
         err = capsys.readouterr().err
-        assert err.count("Warning: skipping submodule health check for child:") == 1
+        assert err.count("Warning: skipping submodule health check for 'child':") == 1
         assert str(wt / ".gitmodules") in err
 
     def test_refusal_names_the_real_cause(self, repo: RepoHelper, tmp_path) -> None:
@@ -972,7 +974,7 @@ class TestUnparseableGitmodules:
             cmd_remove(cli_args(branch="child", yes=True))
 
         assert ".gitmodules" in exc.value.message
-        assert "uncommitted changes" not in exc.value.message
+        assert "Uncommitted changes" not in exc.value.message
 
 
 class TestRemoveForceOnCorruptedSubmodule:
@@ -994,12 +996,12 @@ class TestRemoveForceOnCorruptedSubmodule:
 @pytest.mark.parametrize(
     ("case", "cause"),
     [
-        ("dirty", "uncommitted changes"),
+        ("dirty", "Uncommitted changes"),
         ("deinitialized", "uninitialized submodule"),
-        ("dangling", "cannot inspect submodule"),
-        ("invalid-utf8", "cannot inspect submodule"),
-        ("unreadable", "unreadable .gitmodules"),
-        ("status", "cannot verify git status"),
+        ("dangling", "Cannot inspect submodule"),
+        ("invalid-utf8", "Cannot inspect submodule"),
+        ("unreadable", "Unreadable .gitmodules"),
+        ("status", "Cannot verify git status"),
         ("assume-unchanged", "assume-unchanged"),
         ("skip-worktree", "skip-worktree"),
     ],
@@ -1040,7 +1042,7 @@ def test_worktree_hazards(repo_with_submodule, command, case, cause, capsys, mon
     assert exc.value.code == 4
     refusal = json.loads(capsys.readouterr().out)["error"]["message"]
     assert cause in refusal and "--force" in refusal
-    assert str(wt) in refusal
+    assert "'child'" in refusal and str(wt) in refusal
     assert precious.read_text() == "unsaved"
     assert repo.git("worktree", "list", "--porcelain") == worktrees
     assert discover().parent_of == {"child": "main"}
@@ -1109,7 +1111,7 @@ def test_force_warns_about_changed_gitlink_despite_assume_unchanged(
 
     warning, _ = capsys.readouterr().err.split("+ git worktree remove", 1)
     assert "init.txt (assume-unchanged)" in warning
-    assert f"uncommitted changes: {wt}" in warning
+    assert f"Uncommitted changes: {wt}" in warning
 
 
 @pytest.mark.parametrize("command", ["remove", "rebuild"])

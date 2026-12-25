@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 from git_tree._cmd_propagate import cmd_propagate
@@ -111,7 +113,7 @@ class TestStashAdviceOnConflict:
         """
         repo.commit("shared.txt", "orig", "base shared")
         repo.branch("b", parent="main")
-        wt_b = repo.worktree("b", str(tmp_path / "wt-b"))
+        wt_b = repo.worktree("b", str(tmp_path / "work café"))
         _commit_in(repo, wt_b, "shared.txt", "b version", "b edits shared")
         (wt_b / "init.txt").write_text("UNCOMMITTED WORK")  # tracked, so it gets stashed
 
@@ -123,5 +125,5 @@ class TestStashAdviceOnConflict:
             cmd_propagate(_ns(branch="main"))
 
         stash = repo.git("rev-parse", "refs/stash")
-        assert stash
-        assert f"git stash apply {stash}" in exc.value.message
+        restore = exc.value.message.split("After resuming, run: ")[1]
+        assert shlex.split(restore) == ["cd", str(wt_b), "&&", "git", "stash", "apply", stash]

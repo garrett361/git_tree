@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from typing import TYPE_CHECKING
 
@@ -51,7 +52,7 @@ def cmd_branch(args: argparse.Namespace) -> None:
     path: str = args.path
 
     if not local_branch_exists(parent):
-        raise TreeError(f"No such branch: {parent}", code=4)
+        raise TreeError(f"No such branch: '{parent}'.", code=4)
     graph = discover()
     warn_graph_diagnostics(graph)
     _require_worktrees([parent], graph)
@@ -59,12 +60,12 @@ def cmd_branch(args: argparse.Namespace) -> None:
     if not local_branch_exists(name):
         # New branch: create it at parent's tip.
         if not git_echo_ok("worktree", "add", path, "-b", name, parent):
-            raise TreeError(f"failed to create worktree at {path}")
+            raise TreeError(f"Failed to create worktree at {path}.")
         git("config", f"branch.{name}.tree-parent-branch", parent)
         _set_fork_commit(name, git("rev-parse", parent))
         if not args.no_submodule_init:
             _init_submodules_or_warn(path)
-        print(f"Created branch {name} with worktree at {path} (parent: {parent})", file=sys.stderr)
+        print(f"Created branch '{name}' at {path} (parent: '{parent}')", file=sys.stderr)
         return
 
     # Existing branch: adopt it into the tree under parent and give it a worktree.
@@ -72,23 +73,24 @@ def cmd_branch(args: argparse.Namespace) -> None:
     # refuse one already in the tree (use plain `git worktree add` for just a worktree,
     # which `git tree` then discovers).
     if name == parent:
-        raise TreeError(f"Cannot make {name} its own parent.", code=4)
+        raise TreeError(f"Cannot make '{name}' its own parent.", code=4)
     if _is_tree_branch(name):
+        add_cmd = shlex.join(["git", "worktree", "add", path, name])
         raise TreeError(
-            f"{name} is already a tree-branch. Run `git worktree add {path} {name}` to give "
+            f"Branch '{name}' is already a tree-branch. Run `{add_cmd}` to give "
             f"it a worktree (git tree discovers it automatically).",
             code=4,
         )
     base = _merge_base(parent, name)
     if not base:
-        raise TreeError(f"No common history between {parent} and {name}.", code=4)
+        raise TreeError(f"No common history between '{parent}' and '{name}'.", code=4)
 
     if not git_echo_ok("worktree", "add", path, name):
-        raise TreeError(f"failed to create worktree at {path}")
+        raise TreeError(f"Failed to create worktree at {path}.")
     _register_child(name, parent, fork=base)
     if not args.no_submodule_init:
         _init_submodules_or_warn(path)
     print(
-        f"Adopted existing branch {name} with worktree at {path} (parent: {parent})",
+        f"Adopted existing branch '{name}' at {path} (parent: '{parent}')",
         file=sys.stderr,
     )

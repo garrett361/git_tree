@@ -117,8 +117,8 @@ class TestPush:
 
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "base  (new)" in captured.err
-        assert "child  [1 ahead]" in captured.err
+        assert "'base'  (new)" in captured.err
+        assert "'child'  [1 ahead]" in captured.err
         remote = repo.git("ls-remote", "--heads", str(repo.origin))
         assert "refs/heads/base" in remote
 
@@ -154,7 +154,7 @@ class TestPush:
         with pytest.raises(TreeError) as exc:
             cmd_push(_ns())
 
-        assert "root tree-branch 'main' has no remote configured" in exc.value.message
+        assert "Root tree-branch 'main' has no remote configured" in exc.value.message
 
     def test_confirmation_prints_remote(
         self, repo: RepoHelper, capsys, tmp_path, monkeypatch
@@ -226,7 +226,7 @@ class TestPush:
 
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "a: FAILED" in captured.err
+        assert "'a': FAILED" in captured.err
         assert "skipped" in captured.err  # b not pushed because its base (a) failed
         # The failing push is echoed and git's rejection reason is shown, not swallowed.
         assert "+ git push --force-with-lease -u origin a" in captured.err
@@ -346,11 +346,28 @@ class TestPush:
             main(["push", "--json", "-y"])
         assert exc.value.code == 4
 
-        env = json.loads(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        env = json.loads(captured.out)
         assert env["ok"] is False
-        assert env["error"]["kind"] == "lease_rejected"
-        assert env["error"]["code"] == 4
-        assert "feature" in env["error"]["branches"]
+        err = env["error"]
+        assert err["kind"] == "lease_rejected"
+        assert err["code"] == 4
+        assert "feature" in err["branches"]
+        assert "remedy" not in err
+        msg = err["message"]
+        assert msg.startswith("Push failed for 'feature'")
+        assert "git tree propagate" not in msg
+        assert "Fetch and inspect" in msg and "Reconcile" in msg
+        assert "advances the lease" in msg
+        assert captured.err.endswith(f"error: {msg}\n")
+
+        peer = repo.git("rev-parse", "HEAD", cwd=clone2)
+        repo.git("fetch", "origin")
+        assert repo.git("rev-parse", "origin/feature") == peer
+        repo.git("rebase", "origin/feature", cwd=wt)
+        main(["push", "--json", "-y"])
+        assert json.loads(capsys.readouterr().out)["ok"] is True
+        assert repo.git("rev-parse", "feature^", cwd=repo.origin) == peer
 
 
 class TestPushBranchArgument:
@@ -402,7 +419,7 @@ class TestPushBranchArgument:
         with pytest.raises(TreeError) as exc:
             cmd_push(_ns(branch="nope", yes=True))
 
-        assert exc.value.message == "No such branch: nope"
+        assert exc.value.message == "No such branch: 'nope'."
         assert exc.value.code == 4
         assert repo.git("ls-remote", "--heads", str(repo.origin)) == before
 
@@ -413,6 +430,6 @@ class TestPushBranchArgument:
         with pytest.raises(TreeError) as exc:
             cmd_push(_ns(branch="solo", yes=True))
 
-        assert exc.value.message == "solo is not a tree-branch."
+        assert exc.value.message == "Branch 'solo' is not a tree-branch."
         assert exc.value.code == 5
         assert "refs/heads/solo" not in repo.git("ls-remote", "--heads", str(repo.origin))

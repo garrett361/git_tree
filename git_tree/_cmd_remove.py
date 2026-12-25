@@ -80,7 +80,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
     # Only non-root tree-branches: this never touches a tree's trunk.
     if target not in graph.parent_of:
         raise TreeError(
-            f"{target} is not a removable tree-branch — it has no tree-parent "
+            f"Branch '{target}' is not a removable tree-branch; it has no tree-parent "
             f"(git tree remove won't touch a tree root).",
             code=5,
         )
@@ -90,7 +90,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
 
     if cur in subtree:
         raise TreeError(
-            f"cannot remove {cur}: it's the branch you're on. "
+            f"Cannot remove '{cur}': it's the branch you're on. "
             f"Switch to a branch outside the subtree first.",
             code=4,
         )
@@ -108,8 +108,9 @@ def cmd_remove(args: argparse.Namespace) -> None:
             and cwd.is_relative_to(info.worktree.resolve())
         ]
         if inside:
+            names = ", ".join(f"'{b}'" for b in inside)
             raise TreeError(
-                f"Your shell is inside a worktree being removed ({', '.join(inside)}). "
+                f"Your shell is inside a worktree being removed ({names}). "
                 f"cd to a different directory first.",
                 code=4,
                 branches=inside,
@@ -131,8 +132,8 @@ def cmd_remove(args: argparse.Namespace) -> None:
     ]
     if mid_rebase and not force:
         raise TreeError(
-            "Refusing to remove: a rebase is in progress in:\n"
-            + "\n".join(f"  {b}  ({graph.branches[b].worktree})" for b in mid_rebase)
+            "Cannot remove while a rebase is in progress in:\n"
+            + "\n".join(f"  '{b}'  ({graph.branches[b].worktree})" for b in mid_rebase)
             + "\n\nFinish it (`git tree propagate <branch>`) or `git rebase --abort` there, or "
             "re-run with --force to discard it. Nothing was removed.",
             code=4,
@@ -145,13 +146,13 @@ def cmd_remove(args: argparse.Namespace) -> None:
     hazards = {b: inspect_worktree_hazards(wt) for b in subtree if (wt := graph.worktree_of.get(b))}
     blocked = [b for b, facts in hazards.items() if facts.findings]
     if blocked and not force:
-        lines = ["Refusing to remove:"]
-        lines += [f"  {b}  ({graph.worktree_of[b]})\n{hazards[b].description}" for b in blocked]
+        lines = ["Cannot safely remove these worktrees:"]
+        lines += [f"  '{b}'  ({graph.worktree_of[b]})\n{hazards[b].description}" for b in blocked]
         lines.append("Save any work first, then re-run with --force. Nothing was removed.")
         raise TreeError("\n".join(lines), code=4, branches=blocked)
 
     print(
-        f"Removing worktrees and unregistering {target} + its subtree (branch refs kept):",
+        f"Removing worktrees and unregistering '{target}' + its subtree (branch refs kept):",
         file=sys.stderr,
     )
     _, remote = _root_remote(graph, target)
@@ -163,20 +164,20 @@ def cmd_remove(args: argparse.Namespace) -> None:
     print(format_tree(graph, root=target, stream=sys.stderr, snapshots=snapshots), file=sys.stderr)
     # Said on every path, not just --force: `git status` never reports ignored files, so they are
     # deleted without ever having been counted as dirt. `.env` files and venvs live here.
-    print("\nThis deletes each worktree directory, git-ignored files included.", file=sys.stderr)
+    print("This deletes each worktree directory, git-ignored files included.", file=sys.stderr)
     for b in blocked:
         print(
             f"Warning: --force will destroy uncommitted changes if present in "
-            f"{b} ({graph.branches[b].worktree}).\n{hazards[b].description}",
+            f"'{b}' ({graph.branches[b].worktree}).\n{hazards[b].description}",
             file=sys.stderr,
         )
     if mid_rebase:  # implies force
         print(
-            "\nWarning: --force will discard the rebase in progress in:",
+            "Warning: --force will discard the rebase in progress in:",
             file=sys.stderr,
         )
         for b in mid_rebase:
-            print(f"  {b}  ({graph.branches[b].worktree})", file=sys.stderr)
+            print(f"  '{b}'  ({graph.branches[b].worktree})", file=sys.stderr)
     print(file=sys.stderr)
     if args.dry_run:
         return
@@ -194,11 +195,11 @@ def cmd_remove(args: argparse.Namespace) -> None:
             if facts.findings:
                 late[b] = facts.description
             elif _has_active_rebase_safe(wt):
-                late[b] = f"rebase in progress in {wt}"
+                late[b] = f"Rebase in progress in {wt}"
         if late:
             raise TreeError(
                 "Cannot remove after confirmation. Nothing was removed.\n"
-                + "\n".join(f"  {b}: {reason}" for b, reason in late.items()),
+                + "\n".join(f"  '{b}': {reason}" for b, reason in late.items()),
                 code=4,
                 branches=list(late),
             )
@@ -214,7 +215,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
         _unset_tree_config(b)
 
     print(
-        f"\nDetached {len(subtree)} branch(es) from the tree; "
+        f"Detached {len(subtree)} branch(es) from the tree; "
         f"removed {removed_worktrees} worktree(s). Branch refs kept.",
         file=sys.stderr,
     )

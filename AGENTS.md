@@ -66,6 +66,7 @@ The parser in `cli.py` is the single source of truth: those three edits wire dis
 
 - Python 3.11+, stdlib only (no runtime dependencies).
 - `ruff` for linting and formatting (`line-length = 100`, `select = E/F/I/UP/B/SIM/TCH`, `TCH` ignored in `tests/**`); `ty` for type checking.
+- Write sentence-case diagnostics with single-quoted branch names and no leading newline or error prefix. Use `shlex.join` or `shlex.quote` for commands users can copy. Only `_render_error` adds `error: ` to git-tree messages on stderr.
 - Tests assert behavior (outputs, state, exceptions, side effects), not implementation details.
 - Never write em dashes or en dashes into code, docs, or commit messages; write markdown paragraphs and list items as single unbroken lines.
 - Commits use conventional format with the `(git_tree)` scope: `feat(git_tree): ...`, `fix(git_tree): ...`, `refactor(git_tree): ...`, `docs(git_tree): ...`, `test(git_tree): ...`.

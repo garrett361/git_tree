@@ -13,7 +13,7 @@ class TestFormatTree:
         cmd_tree(cli_args())
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "no tree-branches registered" in captured.err
+        assert "No tree-branches registered" in captured.err
 
     def test_connectors_and_nesting(self, repo: RepoHelper) -> None:
         # main branches into a and b (siblings), and b continues to c. Connector glyphs

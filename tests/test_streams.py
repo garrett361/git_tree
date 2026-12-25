@@ -60,7 +60,7 @@ class TestMutationStreamSeparation:
             assert json.loads(captured.out)["ok"] is True
         else:
             assert captured.out == ""
-        assert "Detached child" in captured.err
+        assert "Detached 'child'" in captured.err
 
         main(["attach", "main", *extra])
         captured = capsys.readouterr()
@@ -68,7 +68,7 @@ class TestMutationStreamSeparation:
             assert json.loads(captured.out)["ok"] is True
         else:
             assert captured.out == ""
-        assert "Attached child to main" in captured.err
+        assert "Attached 'child' to 'main'" in captured.err
 
     @pytest.mark.parametrize("json_mode", [False, True])
     def test_propagate_rebase_push_remove_split_rebuild_streams(
@@ -120,7 +120,7 @@ class TestMutationStreamSeparation:
             assert json.loads(captured.out)["ok"] is True
         else:
             assert captured.out == ""
-        assert "Rebuilt leaf" in captured.err
+        assert "Rebuilt 'leaf'" in captured.err
 
         monkeypatch.chdir(wt_feat)
         first_feat = repo.git("rev-parse", "feat~1")
@@ -130,7 +130,8 @@ class TestMutationStreamSeparation:
             assert json.loads(captured.out)["ok"] is True
         else:
             assert captured.out == ""
-        assert "Split complete:" in captured.err
+        assert "'feat-base' (1 commits) → new parent branch" in captured.err
+        assert "'feat' (1 commits) → child of 'feat-base'" in captured.err
 
     def test_skills_listing_human_on_stdout_and_json_clean(self, tmp_path: Path, capsys) -> None:
         main(["skills", "--dir", str(tmp_path)])

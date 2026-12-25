@@ -148,7 +148,7 @@ class TestRemove:
         with pytest.raises(TreeError) as exc:
             cmd_remove(_ns("A"))
 
-        assert "uncommitted changes" in exc.value.message
+        assert "Uncommitted changes" in exc.value.message
         assert "B" in exc.value.message
         # Nothing removed: both worktrees and the tree registration are intact.
         worktrees = repo.git("worktree", "list", "--porcelain")
@@ -164,7 +164,7 @@ class TestRemove:
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(TreeError) as exc:
             cmd_remove(_ns("A"))
-        assert "uncommitted changes" in exc.value.message
+        assert "Uncommitted changes" in exc.value.message
         assert wt.exists()
         assert "A" in discover().parent_of
 
@@ -409,7 +409,7 @@ def test_broken_descendant_preview(repo, capsys, pointer):
         main(["remove", "A", "-y"])
 
     assert exc.value.code == 4
-    assert "cannot verify git status" in capsys.readouterr().err
+    assert "Cannot verify git status" in capsys.readouterr().err
     assert (child / "notes").read_text() == "unsaved"
     assert parent.exists()
     assert discover().parent_of == {"A": "main", "B": "A"}
@@ -418,7 +418,7 @@ def test_broken_descendant_preview(repo, capsys, pointer):
 
     preview = capsys.readouterr().err.split("+ git worktree remove")[0]
     assert "Warning: --force" in preview and str(child) in preview
-    assert "cannot verify git status" in preview
+    assert "Cannot verify git status" in preview
     assert not parent.exists() and not child.exists()
     assert not discover().parent_of
     assert repo.git("show-ref") == refs

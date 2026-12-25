@@ -216,7 +216,7 @@ class TestStreamingResults:
 
         err = capsys.readouterr().err
         assert "Results:" in err
-        assert "  a:" in err  # a's completed result printed before b's conflict raised
+        assert "  'a':" in err  # a's completed result printed before b's conflict raised
 
 
 class TestManpage:

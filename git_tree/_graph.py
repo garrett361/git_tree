@@ -28,11 +28,11 @@ def _resolve_fork_arg(branch: str, commit: str) -> str:
     not honor (not an ancestor of `branch`) rather than letting it fall back to merge-base."""
     sha = _resolve_commit(commit)
     if not sha:
-        raise TreeError(f"--fork {commit} is not a commit.", code=4)
+        raise TreeError(f"Option --fork '{commit}' is not a commit.", code=4)
     if not git_ok("merge-base", "--is-ancestor", sha, branch):
         raise TreeError(
-            f"--fork {commit} is not an ancestor of {branch}; the fork must be on {branch}'s "
-            f"own history, since the commits after it are what gets replayed.",
+            f"Option --fork '{commit}' is not an ancestor of '{branch}'; the fork must be on "
+            f"'{branch}'s own history, since the commits after it are what gets replayed.",
             code=4,
         )
     return sha
@@ -269,7 +269,7 @@ def warn_graph_diagnostics(graph: Graph) -> None:
             "(use `git tree attach` or `git tree detach`):"
         ]
         for b, p in graph.orphans:
-            lines.append(f"  {b}  (parent was: {p})")
+            lines.append(f"  '{b}'  (parent was: '{p}')")
         print("\n".join(lines), file=sys.stderr)
     if graph.cycles:
         lines = [
@@ -277,5 +277,5 @@ def warn_graph_diagnostics(graph: Graph) -> None:
             "so the rest of the tree still works (fix with `git tree attach`/`git tree detach`):"
         ]
         for cycle in graph.cycles:
-            lines.append("  " + " → ".join(cycle + [cycle[0]]))
+            lines.append("  " + " → ".join(f"'{b}'" for b in [*cycle, cycle[0]]))
         print("\n".join(lines), file=sys.stderr)

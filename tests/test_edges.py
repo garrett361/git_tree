@@ -23,7 +23,7 @@ class TestGitFailureSurfacesCleanly:
             main(["remove", "whatever"])
 
         err = capsys.readouterr().err
-        assert "git command failed" in err
+        assert err.startswith("error: Git command failed")
         assert "git worktree list --porcelain" in err
         assert "fatal" in err  # git's own stderr is included
 
@@ -35,17 +35,17 @@ class TestGitFailureSurfacesCleanly:
         assert exc.value.code == 5
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert captured.err.count("main is not in the tree.") == 1
+        assert captured.err == "error: Branch 'main' is not in the tree.\n"
 
         with pytest.raises(SystemExit) as exc:
             main(["detach", "main", "--json"])
         assert exc.value.code == 5
         captured = capsys.readouterr()
-        assert captured.err.count("main is not in the tree.") == 1
+        assert captured.err == "error: Branch 'main' is not in the tree.\n"
         envelope = json.loads(captured.out)
         assert envelope["ok"] is False
         assert envelope["error"]["code"] == 5
-        assert envelope["error"]["message"] == "main is not in the tree."
+        assert envelope["error"]["message"] == "Branch 'main' is not in the tree."
 
     def test_main_renders_oserror_as_clean_exit_1(self, tmp_path, capsys) -> None:
         not_a_dir = tmp_path / "file"

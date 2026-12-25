@@ -58,8 +58,7 @@ No `-y`: a resume skips confirmation. Two things that do not work:
 
 - `git rebase --continue` by hand. git-tree finishes the rebase itself, records the fork commit,
   and lands the branch on its parent's current tip. Doing it by hand skips all of that.
-- A bare `git tree propagate` from inside the conflicted worktree. HEAD is detached mid-rebase, so
-  it fails with `fatal: not on a branch (detached HEAD)` and no hint. Always name the branch.
+- A bare `git tree propagate` from inside the conflicted worktree. HEAD is detached mid-rebase, so it fails with `Not on a branch (detached HEAD).` and no hint. Always name the branch.
 
 Repeat this section for each further conflict. A resume finishes the interrupted rebase and then
 rebases the branch onto its parent's current tip, so commits the parent gained while you were

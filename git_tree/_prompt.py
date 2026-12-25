@@ -38,7 +38,9 @@ def _require_input(args: argparse.Namespace, what: str, flag: str) -> None:
     """In --no-input mode, refuse to prompt for `what`, naming the `flag` that supplies it."""
     if _no_input(args):
         raise TreeError(
-            f"--no-input: {what} required; pass {flag}", code=4, kind=ErrorKind.INPUT_REQUIRED
+            f"{what.capitalize()} required under --no-input. Pass {flag}.",
+            code=4,
+            kind=ErrorKind.INPUT_REQUIRED,
         )
 
 
@@ -48,7 +50,7 @@ def _proceed(args: argparse.Namespace, message: str) -> bool:
         return True
     if _no_input(args):
         raise TreeError(
-            "confirmation required; pass -y/--yes", code=4, kind=ErrorKind.CONFIRMATION_REQUIRED
+            "Confirmation required. Pass -y/--yes.", code=4, kind=ErrorKind.CONFIRMATION_REQUIRED
         )
     return confirm(message)
 
@@ -85,5 +87,5 @@ def _select_one(items: list[str], *, prompt: str, header: str) -> str:
     """fzf-pick exactly one item; error (exit 4) if nothing was selected."""
     selected = fzf_select(items, prompt=prompt, header=header)
     if not selected:
-        raise TreeError("nothing selected", code=4)
+        raise TreeError("Nothing selected.", code=4)
     return selected[0]

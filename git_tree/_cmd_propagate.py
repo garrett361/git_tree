@@ -78,7 +78,7 @@ def cmd_propagate(args: argparse.Namespace) -> None:
         # A leaf left mid-rebase by `git tree rebase` still needs finishing; anything else about
         # descendants is out of scope for this call.
         if not named_mid:
-            print(f"{branch} is not mid-rebase; nothing to finish.", file=sys.stderr)
+            print(f"Branch '{branch}' is not mid-rebase. Nothing to finish.", file=sys.stderr)
             return
     # A leaf left mid-rebase by `git tree rebase` still needs finishing, so don't take the
     # empty-subtree shortcut when `branch` itself is the stuck one.
@@ -92,7 +92,7 @@ def cmd_propagate(args: argparse.Namespace) -> None:
         if not is_resume and not args.allow_stale_fork:
             _require_fresh_forks(descendants, graph, dry_run=args.dry_run)
 
-    print(f"Propagating from {branch}:", file=sys.stderr)
+    print(f"Propagating from '{branch}':", file=sys.stderr)
     if args.no_descendants:
         print("  (descendants skipped: --no-descendants)", file=sys.stderr)
     else:
@@ -114,7 +114,7 @@ def cmd_propagate(args: argparse.Namespace) -> None:
         parent = graph.parent_of.get(branch)
         if parent is None:
             raise TreeError(
-                f"{branch} is mid-rebase but has no tree-parent; finish it with "
+                f"Branch '{branch}' is mid-rebase but has no tree-parent; finish it with "
                 f"`git rebase --continue` in its worktree.",
                 code=4,
             )

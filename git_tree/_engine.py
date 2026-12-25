@@ -91,6 +91,10 @@ def _rerere_args(auto_rerere: bool) -> list[str]:
     return ["-c", f"rerere.enabled={'true' if auto_rerere else 'false'}"]
 
 
+def _restore_stash_cmd(cwd: Path, stash: str) -> str:
+    return f"cd {shlex.quote(str(cwd))} && git stash apply {shlex.quote(stash)}"
+
+
 def _rebase_onto(
     child: str,
     parent: str,
@@ -139,11 +143,11 @@ def _rebase_onto(
         # clean until the user goes looking.
         note = (
             f"\nYour uncommitted changes were stashed first; restore them with: "
-            f"cd {cwd} && git stash apply {stash}"
+            f"{_restore_stash_cmd(cwd, stash)}"
             if stash
             else ""
         )
-        raise TreeError(f"rebase of {child} onto {parent} failed (see output above){note}")
+        raise TreeError(f"Rebase of '{child}' onto '{parent}' failed (see output above).{note}")
 
     return _drive_conflicted_rebase(child, parent, cwd, stash, auto_rerere, resume_cmd, rr)
 
@@ -199,14 +203,14 @@ def _refuse_unfinished_replay(
     """The rebase stopped with no conflict but with changes present, so it cannot be skipped."""
     files = git_lines("diff", "--name-only", cwd=cwd)
     lines = [
-        f"{branch}'s rebase in {cwd} is stopped with unstaged changes that are not a conflict:",
+        f"Rebase of '{branch}' in {cwd} stopped with unstaged changes that are not a conflict:",
         *(f"  {f}" for f in files),
         "`git rebase --continue` refuses while they are unstaged and `git rebase --skip` would",
         "discard them. Save the unstaged edits separately, preserving the staged resolution.",
-        f"Then re-run: {' '.join(resume_cmd)}",
+        f"Then re-run: {shlex.join(resume_cmd)}",
     ]
     if stash:
-        lines.append(f"An earlier stash from this run is also waiting: git stash apply {stash}")
+        lines.append(f"Restore the earlier stash with: {_restore_stash_cmd(cwd, stash)}")
     raise TreeError("\n".join(lines), code=4, branches=[branch])
 
 
@@ -214,7 +218,7 @@ def _conflict_exit(
     child: str, parent: str, cwd: Path, stash: str | None, resume_cmd: list[str]
 ) -> NoReturn:
     files = git_lines("diff", "--name-only", "--diff-filter=U", cwd=cwd)
-    lines = [f"\nCONFLICT while rebasing {child} onto {parent}"]
+    lines = [f"Conflict while rebasing '{child}' onto '{parent}'."]
     if files:
         lines.append("Conflicted files:")
         lines += [f"  {f}" for f in files]
@@ -232,8 +236,7 @@ def _conflict_exit(
         # By SHA, not `stash@{0}`: `refs/stash` is shared across the repo's worktrees, so that
         # index can point at another worktree's entry by the time this is read.
         lines.append(
-            f"Note: dirty worktree was stashed; after resuming, run: "
-            f"cd {cwd} && git stash apply {stash}"
+            f"Your changes were stashed. After resuming, run: {_restore_stash_cmd(cwd, stash)}"
         )
     raise ConflictError(
         "\n".join(lines),
@@ -305,7 +308,7 @@ def _advance_branch(
     if (reason := _foreign_rebase_reason(cwd, parent)) is not None:
         # Not git-tree's cascade, so don't drive it to a base it was never aimed at.
         raise TreeError(
-            f"{branch} has a rebase in progress in {cwd}: "
+            f"Branch '{branch}' has a rebase in progress in {cwd}: "
             f"{_foreign_rebase_phrase(reason, parent)} (git-tree did not start it). "
             f"Finish or `git rebase --abort` it there.",
             code=4,
@@ -315,8 +318,8 @@ def _advance_branch(
     assert actual_onto is not None  # a readable base is part of the ownership test above
     if _has_unmerged(cwd):
         raise TreeError(
-            f"{branch} still has unresolved conflicts in {cwd}. Resolve them and `git add` the "
-            f"files, then re-run: {' '.join(resume_cmd)}",
+            f"Branch '{branch}' still has unresolved conflicts in {cwd}. Resolve them and "
+            f"`git add` the files, then re-run: {shlex.join(resume_cmd)}",
             code=4,
             kind=ErrorKind.UNRESOLVED_CONFLICTS,
             branches=[branch],
@@ -370,15 +373,16 @@ def _propagate_descendants(
         r = _advance_branch(
             child, parent, info, fork_point, auto_rerere=auto_rerere, resume_cmd=resume_cmd
         )
+        assert info.worktree is not None
         text = (
             f"rebased (stash pop conflict; restore with: "
-            f"cd {info.worktree} && git stash apply {r.unpopped_stash})"
+            f"{_restore_stash_cmd(info.worktree, r.unpopped_stash)})"
             if r.unpopped_stash
             else r.note
         )
         # Stream each result as it lands: a mid-cascade conflict raises before this returns,
         # so streaming is what makes the already-rebased branches visible.
-        print(f"  {child}: {text}", file=sys.stderr)
+        print(f"  '{child}': {text}", file=sys.stderr)
         results.append((child, text))
 
     return results

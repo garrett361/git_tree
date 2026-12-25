@@ -124,7 +124,8 @@ def format_tree(
     stream: TextIO | None = None,
 ) -> str:
     marker = "* " if current == root else ""
-    lines: list[str] = [f"{marker}{root}"]
+    name = f"'{root}'" if stream is sys.stderr else root
+    lines: list[str] = [f"{marker}{name}"]
     children = graph.children_of.get(root, [])
     # The whole tree shares one remote, anchored at its actual root (which may be above
     # `root` when rendering a mid-tree subtree, e.g. a propagate/rebase preview).
@@ -188,7 +189,8 @@ def _format_subtree(
                     annotation += f"  [{n} new]"
 
         marker = "* " if current == child else ""
-        lines.append(f"{prefix}{connector} {marker}{child}{annotation}")
+        name = f"'{child}'" if stream is sys.stderr else child
+        lines.append(f"{prefix}{connector} {marker}{name}{annotation}")
 
         grandchildren = graph.children_of.get(child, [])
         if grandchildren:

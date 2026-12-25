@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 from git_tree._cmd_branch import cmd_branch
@@ -31,7 +33,7 @@ class TestBranch:
         with pytest.raises(TreeError) as exc:
             cmd_branch(_ns(name="child", path=str(bad_path)))
 
-        assert "failed to create worktree" in exc.value.message
+        assert "Failed to create worktree" in exc.value.message
         assert "child" not in discover().parent_of
 
 
@@ -50,9 +52,11 @@ class TestBranchExisting:
         repo.branch("base", parent="main")  # tracked under main
         repo.git("branch", "other")
         repo.checkout("other")  # a wrongful re-parent would point base at `other`
-        target = tmp_path / "wt-base"
-        with pytest.raises(TreeError):
+        target = tmp_path / "Sam's café"
+        with pytest.raises(TreeError) as exc:
             cmd_branch(_ns(name="base", path=str(target)))
+        command = exc.value.message.split("`")[1]
+        assert shlex.split(command) == ["git", "worktree", "add", str(target), "base"]
         assert discover().parent_of["base"] == "main"  # parent unchanged
         assert not target.exists()  # no worktree created
 

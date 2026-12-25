@@ -66,7 +66,7 @@ def _install_manpage(parser: argparse.ArgumentParser, dir_arg: str | None) -> No
     dest = man_dir / "git-tree.1"
     if dest.is_symlink():
         raise TreeError(
-            f"Refusing to overwrite symlink {dest}.\n"
+            f"Cannot overwrite symlink {dest}.\n"
             "Remove it, or install elsewhere with --dir DIR. Nothing was written.",
             code=4,
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -82,8 +83,8 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
 
     if target not in graph.parent_of:
         raise TreeError(
-            f"git tree rebuild only acts on tree-branches; {target} has no tree-parent "
-            f"(rebuild won't touch a tree root).",
+            f"Command `git tree rebuild` only acts on tree-branches; '{target}' has no "
+            f"tree-parent (rebuild won't touch a tree root).",
             code=5,
         )
 
@@ -92,16 +93,17 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     if not info or not info.worktree:
         stale = _prunable_worktree_path(target)
         if stale is not None:
+            add_cmd = shlex.join(["git", "worktree", "add", str(stale), target])
             raise TreeError(
-                f"{target}'s worktree at {stale} is gone, but git still has a stale "
+                f"The worktree for '{target}' at {stale} is gone, but git still has a stale "
                 f"registration for it. `git tree rebuild` recreates a corrupted worktree in "
                 f"place; it can't resurrect a deleted directory.\n"
                 f"Recover with:\n"
                 f"  git worktree prune\n"
-                f"  git worktree add {stale} {target}",
+                f"  {add_cmd}",
                 code=4,
             )
-        raise TreeError(f"{target} has no worktree registered. Nothing to rebuild.", code=4)
+        raise TreeError(f"Branch '{target}' has no worktree registered.", code=4)
 
     wt_path = info.worktree
 
@@ -111,7 +113,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
         wt = wt_path.resolve()
         if cwd.is_relative_to(wt):
             raise TreeError(
-                f"Cannot rebuild {target}: your shell is inside its worktree ({wt_path}).\n"
+                f"Cannot rebuild '{target}': your shell is inside its worktree ({wt_path}).\n"
                 f"cd to a different directory first.",
                 code=4,
             )
@@ -121,9 +123,9 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     force = args.force
     if not force and _has_active_rebase_safe(wt_path):
         raise TreeError(
-            f"{target} has a rebase in progress in {wt_path}. Rebuilding discards it, along with "
+            f"Branch '{target}' is mid-rebase in {wt_path}. Rebuilding discards it, along with "
             f"every conflict already resolved in it (the branch ref has not moved, so that work "
-            f"exists only in this worktree).\nFinish it (`git tree propagate {target}`) or "
+            f"exists only here).\nFinish it (`git tree propagate {shlex.quote(target)}`) or "
             f"`git rebase --abort` there, or re-run with --force.",
             code=4,
         )
@@ -132,7 +134,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     if hazards.findings:
         if not force:
             raise TreeError(
-                f"Cannot rebuild {target} at {wt_path}:\n{hazards.description}\n"
+                f"Cannot rebuild '{target}' at {wt_path}:\n{hazards.description}\n"
                 "Save any work first. Pass --force to rebuild anyway.",
                 code=4,
             )
@@ -147,7 +149,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     steps = ["Remove corrupted worktree", "Recreate worktree"]
     if has_submodules:
         steps.append("Initialize submodules")
-    print(f"Rebuilding {target} at {wt_path}:", file=sys.stderr)
+    print(f"Rebuilding '{target}' at {wt_path}:", file=sys.stderr)
     for i, step in enumerate(steps, 1):
         print(f"  {i}. {step}", file=sys.stderr)
     print(file=sys.stderr)
@@ -158,18 +160,19 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
         late = inspect_worktree_hazards(wt_path)
         if late.findings:
             raise TreeError(
-                f"Cannot rebuild {target} after confirmation:\n{late.description}", code=4
+                f"Cannot rebuild '{target}' after confirmation:\n{late.description}", code=4
             )
         if _has_active_rebase_safe(wt_path):
-            raise TreeError(f"{target} has a rebase in progress in {wt_path}.", code=4)
+            raise TreeError(f"Branch '{target}' has a rebase in progress in {wt_path}.", code=4)
     _force_remove_worktree(wt_path, target)
     if not git_echo_ok("worktree", "add", str(wt_path), target):
         raise TreeError(f"Failed to recreate worktree at {wt_path}.")
     # Rebuild exists to make submodule state healthy, so a failed init is a failed rebuild; don't
     # claim "is healthy" over it.
     if not _init_submodules(wt_path):
+        rebuild_cmd = shlex.join(["git", "tree", "rebuild", target])
         raise TreeError(
-            f"Recreated {target}'s worktree at {wt_path}, but submodule init failed (see output "
-            f"above). Fix the submodule issue, then re-run `git tree rebuild {target}`.",
+            f"Recreated the worktree for '{target}' at {wt_path}, but submodule init failed. "
+            f"Fix the submodule issue, then re-run `{rebuild_cmd}`.",
         )
-    print(f"\nRebuilt {target}: worktree at {wt_path} is healthy.", file=sys.stderr)
+    print(f"Rebuilt '{target}': worktree at {wt_path} is healthy.", file=sys.stderr)

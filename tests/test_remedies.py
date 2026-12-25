@@ -48,6 +48,8 @@ def test_rebase_resume_preserves_fork_and_scope(repo: RepoHelper, capsys) -> Non
     cmd = ["rebase", "main", "série", "--fork", fork, "--allow-stale-fork", *flags, "-y"]
     err = _run_json_error(cmd, capsys, 3)
     assert err["remedy"] == ["git", "tree", "propagate", "série", *flags]
+    blocked = _run_json_error(["rebase", "main", "série", *flags], capsys)
+    assert shlex.split(blocked["message"].split("then run: ")[1]) == err["remedy"]
     (wt / path).write_text("resolved")
     repo.git("add", path, cwd=wt)
     _run_remedy(err["remedy"])

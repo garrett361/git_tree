@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 from importlib import metadata
@@ -58,7 +59,9 @@ JSON contract (--json, accepted before or after any JSON-capable subcommand):
            in <cmd> -h).
   Error: {command, ok: false, error: {kind, code, message, branches?, remedy?}}
          Conflicts add error.branch, error.worktree, error.conflicted_files
-         and set error.branches.
+         and set error.branches. Git-tree adds `error: ` once to its own
+         message on stderr. JSON error.message omits the prefix. Git's stderr
+         is reprinted as is. Argument errors keep argparse's wording.
   error.remedy is an argv array, omitted for --dry-run and all but these cases:
     A conflict in a git-tree rebase (exit 3): resolve and stage, then resume
     with propagate, preserving --no-descendants and --no-auto-rerere.
@@ -111,7 +114,7 @@ def _error_envelope(args: argparse.Namespace, err: TreeError) -> dict:
 
 
 def _render_error(args: argparse.Namespace, err: TreeError) -> NoReturn:
-    print(err.message, file=sys.stderr)
+    print(f"error: {err.message}", file=sys.stderr)
     if args.json:
         print(json.dumps(_error_envelope(args, err), indent=2))
     raise SystemExit(err.code)
@@ -233,12 +236,12 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
     _set_color_disabled(agent)
     try:
         if args.all and args.command is not None:
-            raise TreeError("`--all` is only valid with no subcommand.", code=2)
+            raise TreeError("Option --all is only valid with no subcommand.", code=2)
         if args.command in _NON_JSON_COMMANDS and agent:
             hint = "; query state with `git tree --json`" if args.command == "log" else ""
-            raise TreeError(f"`git tree {args.command}` has no JSON form{hint}.", code=2)
+            raise TreeError(f"Command '{args.command}' has no JSON form{hint}.", code=2)
         if args.command in _NON_JSON_COMMANDS and args.no_input:
-            raise TreeError(f"`git tree {args.command}` does not accept `--no-input`.", code=2)
+            raise TreeError(f"Command '{args.command}' does not accept --no-input.", code=2)
         if args.command == "manpage":
             cmd_manpage(parser)
         elif args.command == "completions":
@@ -248,17 +251,17 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
             if agent:
                 print(json.dumps(_envelope(args, data), indent=2))
     except subprocess.CalledProcessError as e:
-        cmd = " ".join(e.cmd) if isinstance(e.cmd, (list, tuple)) else str(e.cmd)
-        stderr = (e.stderr or "").strip()
+        cmd = shlex.join(e.cmd) if isinstance(e.cmd, (list, tuple)) else str(e.cmd)
+        stderr = (e.stderr or "").removesuffix("\n")
         _render_error(
             args,
             TreeError(
-                f"git command failed (exit {e.returncode}): {cmd}"
+                f"Git command failed (exit {e.returncode}): {cmd}"
                 + (f"\n{stderr}" if stderr else "")
             ),
         )
     except OSError as e:
-        _render_error(args, TreeError(str(e)))
+        _render_error(args, TreeError(f"System call failed: {e}"))
     except TreeError as e:
         _render_error(args, e)
     finally:

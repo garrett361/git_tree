@@ -12,6 +12,7 @@ from git_tree._engine import (
     _cascade_flags,
     _propagate_descendants,
     _rebase_branch,
+    _restore_stash_cmd,
 )
 from git_tree._errors import TreeError
 from git_tree._git import (
@@ -81,12 +82,13 @@ def arguments(p: argparse.ArgumentParser) -> None:
     arguments=arguments,
 )
 def cmd_rebase(args: argparse.Namespace) -> None:
+    scope = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
     if args.branch is not None:
         branch = args.branch
         # Naming a branch that doesn't exist would otherwise surface as "no tree-parent-branch
         # configured", which reads as a tree problem rather than the typo it is.
         if not local_branch_exists(branch):
-            raise TreeError(f"No such branch: {branch}", code=4)
+            raise TreeError(f"No such branch: '{branch}'.", code=4)
     else:
         try:
             branch = current_branch()
@@ -97,7 +99,9 @@ def cmd_rebase(args: argparse.Namespace) -> None:
             cwd = Path.cwd()
             if git_ok("rev-parse", "--git-dir", cwd=cwd) and _has_active_rebase(cwd):
                 stuck = _active_rebase_branch(cwd)
-                hint = f"git tree propagate {stuck}" if stuck else "git tree propagate <branch>"
+                hint = "git tree propagate <branch>"
+                if stuck:
+                    hint = shlex.join(["git", "tree", "propagate", stuck, *scope])
                 raise TreeError(
                     "This worktree is mid-rebase from an earlier `git tree rebase`. Resolve the "
                     f"conflicts and `git add`, then resume with: {hint}",
@@ -110,10 +114,10 @@ def cmd_rebase(args: argparse.Namespace) -> None:
 
     old_parent = graph.parent_of.get(branch) or _get_tree_parent(branch)
     if not old_parent:
-        raise TreeError(f"{branch} has no tree-parent-branch configured.", code=5)
+        raise TreeError(f"Branch '{branch}' has no tree-parent-branch configured.", code=5)
 
     if not local_branch_exists(old_parent):
-        raise TreeError(f"Old parent {old_parent} does not exist.", code=4)
+        raise TreeError(f"Old parent '{old_parent}' does not exist.", code=4)
 
     # The target becomes branch's tree-parent, and tree-parents are always local branches
     # (discover() flags any non-branch parent as orphaned). Reject a tag/commit/remote-tracking
@@ -126,10 +130,10 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         )
 
     if target == branch:
-        raise TreeError(f"Cannot rebase {branch} onto itself.", code=4)
+        raise TreeError(f"Cannot rebase '{branch}' onto itself.", code=4)
     if _would_cycle(branch, target):
         raise TreeError(
-            f"Cannot rebase {branch} onto {target}: {target} descends from {branch} "
+            f"Cannot rebase '{branch}' onto '{target}': '{target}' descends from '{branch}' "
             f"in the tree (would create a cycle).",
             code=4,
         )
@@ -141,7 +145,6 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         if args.fork is not None
         else _get_fork_commit(branch, old_parent, info.fork_commit if info else None)
     )
-    scope = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
     resume_cmd = ["git", "tree", "propagate", branch, *scope]
     flags = scope.copy()
     if args.fork is not None:
@@ -161,7 +164,7 @@ def cmd_rebase(args: argparse.Namespace) -> None:
 
     if not info or not info.worktree:
         raise TreeError(
-            f"{branch} needs a worktree. Add one with: git worktree add <path> {branch}",
+            f"Branch '{branch}' needs a worktree: git worktree add <path> {shlex.quote(branch)}",
             code=4,
         )
     # Naming a branch reaches a state the current-branch form cannot: a mid-rebase worktree has a
@@ -174,12 +177,12 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         # `propagate` that then refuses this very worktree as foreign.
         ours = _is_git_tree_rebase(info.worktree, old_parent)
         fix = (
-            f"resolve the conflicts and `git add` them, then run: {' '.join(resume_cmd)}"
+            f"Resolve the conflicts and `git add` them, then run: {shlex.join(resume_cmd)}"
             if ours
-            else "finish it or `git rebase --abort` first"
+            else "Finish it or `git rebase --abort` first."
         )
         raise TreeError(
-            f"{branch} is mid-rebase in {info.worktree}; rebase is not the resume verb. {fix}",
+            f"Branch '{branch}' is mid-rebase in {info.worktree}. {fix}",
             code=4,
         )
 
@@ -189,14 +192,14 @@ def cmd_rebase(args: argparse.Namespace) -> None:
     # rebase as a resume point, which is right for `propagate` and wrong here, so refuse while it
     # can still be finished, and before the reparent write.
     if stopped := _mid_rebase_branches(descendants, graph):
-        lines = [f"Rebasing {branch} would invalidate a rebase already in progress below it:"]
+        lines = [f"Rebasing '{branch}' would invalidate a rebase already in progress below it:"]
         for d, wt in stopped:
             fix = (
                 f"finish it with: {shlex.join(['git', 'tree', 'propagate', d, *scope])}"
                 if _is_git_tree_rebase(wt, graph.parent_of.get(d))
                 else "not started by git-tree: finish it or `git rebase --abort` there"
             )
-            lines.append(f"  {d}  (in: {wt}) {fix}")
+            lines.append(f"  '{d}'  (in: {wt}) {fix}")
         lines.append(f"\nThen re-run: {shlex.join(retry)}")
         raise TreeError("\n".join(lines), code=4, branches=[d for d, _ in stopped])
 
@@ -213,8 +216,8 @@ def cmd_rebase(args: argparse.Namespace) -> None:
             checked, graph, dry_run=args.dry_run, rebase_onto=(branch, target), rebase_flags=flags
         )
 
-    print(f"Rebasing onto {target}:", file=sys.stderr)
-    print(f"  {branch}  [{commit_count} commits]  (old parent: {old_parent})", file=sys.stderr)
+    print(f"Rebasing onto '{target}':", file=sys.stderr)
+    print(f"  '{branch}'  [{commit_count} commits]  (old parent: '{old_parent}')", file=sys.stderr)
 
     if descendants:
         print(file=sys.stderr)
@@ -228,11 +231,11 @@ def cmd_rebase(args: argparse.Namespace) -> None:
     if siblings:
         print(file=sys.stderr)
         print(
-            f"Warning: these branches also have {old_parent} as parent (will NOT be updated):",
+            f"Warning: these branches also have '{old_parent}' as parent (will NOT be updated):",
             file=sys.stderr,
         )
         for s in siblings:
-            print(f"  {s}", file=sys.stderr)
+            print(f"  '{s}'", file=sys.stderr)
 
     print(file=sys.stderr)
     if args.dry_run or not _proceed(args, "Proceed?"):
@@ -254,10 +257,10 @@ def cmd_rebase(args: argparse.Namespace) -> None:
     if r.unpopped_stash:
         print(
             f"Warning: could not pop worktree stash; your changes are still in it. Restore them "
-            f"with: cd {info.worktree} && git stash apply {r.unpopped_stash}",
+            f"with: {_restore_stash_cmd(info.worktree, r.unpopped_stash)}",
             file=sys.stderr,
         )
-    print(f"Rebased {branch} onto {target}", file=sys.stderr)
+    print(f"Rebased '{branch}' onto '{target}'", file=sys.stderr)
 
     if descendants and not args.no_descendants:
         print(file=sys.stderr)

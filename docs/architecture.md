@@ -73,6 +73,8 @@ Bundled Agent Skills under `git_tree/skills/` install via `git tree install skil
 
 stdout carries data only (the human tree view, the human `skills` listing, `log`, `manpage` roff, `completions`, `-h`/`--help`, `--version`, or the single JSON envelope under `--json`, including argparse usage errors; `-h`/`--help` and `--version` stay plain text even with `--json`); stderr carries all diagnostics (`git_echo` commands formatted with `shlex.join` and `-C <cwd>` plus git's output, previews, prompts, warnings, and errors) in both modes. Color follows `NO_COLOR` and the target stream's TTY and is always disabled under `--json`, where `_run` also sets `TERM=dumb` for git subprocesses so git emits no terminal escape sequences. The JSON envelope has no version field: forward compatibility relies on consumers ignoring unknown fields and default-arming unknown `error.kind` values, pinning the tool version for stability. Query commands return payloads, while mutation envelopes stay bare (`{command, ok: true}`) so callers re-query the forest for post-operation state; `push` currently returns `skipped` as the one non-bare mutation payload because the skip set is not re-derivable from the forest alone.
 
+`_render_error` adds `error: ` once to git-tree's own message on stderr. JSON `error.message` contains the same text without the prefix. Git-tree forwards git's stderr as is, including any prefixes git supplies. Argument parsing keeps argparse's wording.
+
 Only three cases can supply `error.remedy` argv. Previews and all other refusals give guidance only.
 
 - On an exit 3 conflict in a rebase git-tree owns, resolve and stage the files before running `propagate`. The resume preserves `--no-descendants` and `--no-auto-rerere`.

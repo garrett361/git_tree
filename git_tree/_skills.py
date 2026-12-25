@@ -20,7 +20,7 @@ def _bundled_skills() -> list[Path]:
     """Return bundled skill directories in `<name>/SKILL.md` layout."""
     root = Path(__file__).parent / "skills"
     if not root.is_dir():
-        raise TreeError(f"no bundled skills found at {root}", code=1)
+        raise TreeError(f"No bundled skills found at {root}.", code=1)
     return sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file())
 
 

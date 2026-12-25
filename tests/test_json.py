@@ -48,6 +48,16 @@ class TestErrorEnvelope:
         assert err["code"] == 5
         assert err["message"]
 
+    def test_detached_head_message(self, repo: RepoHelper, capsys) -> None:
+        repo.git("checkout", "--detach")
+        with pytest.raises(SystemExit) as exc:
+            main(["detach", "--json"])
+        assert exc.value.code == 4
+        captured = capsys.readouterr()
+        message = json.loads(captured.out)["error"]["message"]
+        assert message == "Not on a branch (detached HEAD)."
+        assert captured.err == f"error: {message}\n"
+
     def test_log_json_is_usage_error(self, repo: RepoHelper, capsys) -> None:
         with pytest.raises(SystemExit) as exc:
             main(["log", "--json"])
@@ -73,7 +83,7 @@ class TestErrorEnvelope:
         err = json.loads(capsys.readouterr().out)["error"]
         assert err["kind"] == "confirmation_required"
         assert "remedy" not in err  # the agent already knows its own command
-        assert "-y" in err["message"]  # the message names the flag to add
+        assert err["message"] == "Confirmation required. Pass -y/--yes."
 
     def test_conflict_envelope(self, repo: RepoHelper, capsys, tmp_path) -> None:
         repo.commit("shared.txt", "base", "base")
@@ -87,7 +97,10 @@ class TestErrorEnvelope:
         with pytest.raises(SystemExit) as exc:
             main(["propagate", "main", "--json", "-y"])
         assert exc.value.code == 3
-        err = json.loads(capsys.readouterr().out)["error"]
+        captured = capsys.readouterr()
+        err = json.loads(captured.out)["error"]
+        assert err["message"].startswith("Conflict while rebasing 'b' onto 'main'.")
+        assert captured.err.endswith(f"error: {err['message']}\n")
         assert err["kind"] == "conflict"
         assert err["branch"] == "b"
         assert err["branches"] == ["b"]
@@ -271,7 +284,9 @@ class TestUsageJsonEnvelope:
         assert env["ok"] is False
         assert env["error"]["kind"] == "usage"
         assert env["error"]["code"] == 2
-        assert env["error"]["message"]
+        assert captured.err.endswith(f": error: {env['error']['message']}\n")
+        if "--nope" in argv:
+            assert env["error"]["message"] == "unrecognized arguments: --nope"
 
     def test_human_argparse_error_leaves_stdout_empty(self, capsys) -> None:
         with pytest.raises(SystemExit) as exc:
