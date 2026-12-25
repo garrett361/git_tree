@@ -177,6 +177,7 @@ def _worktree_status(
     ignore_submodules: str | None = None,
     untracked_files: str | None = None,
     fail_on_warning: bool = False,
+    optional_locks: bool = True,
 ) -> WorktreeStatus:
     """Run `git status --porcelain` once and tally its XY codes.
 
@@ -190,7 +191,8 @@ def _worktree_status(
     extra = [f"--ignore-submodules={ignore_submodules}"] if ignore_submodules is not None else []
     if untracked_files is not None:
         extra.append(f"--untracked-files={untracked_files}")
-    proc = _run("git", "status", "--porcelain", "-z", *extra, cwd=wt)
+    env = None if optional_locks else {"GIT_OPTIONAL_LOCKS": "0"}
+    proc = _run("git", "status", "--porcelain", "-z", *extra, cwd=wt, env=env)
     if fail_on_warning and proc.stderr:
         raise TreeError(proc.stderr.strip(), code=4)
     entries = _nul_records(proc.stdout)

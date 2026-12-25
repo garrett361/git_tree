@@ -37,9 +37,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _require_clean_worktree(top: Path, branch: str) -> None:
+def _require_clean_worktree(top: Path, branch: str, *, optional_locks: bool = True) -> None:
     """Refuse tracked uncommitted changes or an in-progress sequencer operation in `top`."""
-    st = _worktree_status(top)
+    st = _worktree_status(top, optional_locks=optional_locks)
     if st.staged or st.modified or st.conflicted:
         raise TreeError(
             f"Branch '{branch}' has uncommitted changes. split-child rewinds to the split "
@@ -70,16 +70,17 @@ def _require_unchanged_target(target: SplitTarget) -> None:
         )
 
 
-def _require_rewind_ready(top: Path, target: SplitTarget) -> None:
+def _require_rewind_ready(top: Path, target: SplitTarget, *, optional_locks: bool = True) -> None:
     """Verify branch identity, HEAD, submodule health, and cleanliness before rewinding."""
     _require_unchanged_target(target)
     _require_initialized_submodules(top, target.commit_hash, target.branch)
-    _require_clean_worktree(top, target.branch)
+    _require_clean_worktree(top, target.branch, optional_locks=optional_locks)
 
 
 def arguments(p: argparse.ArgumentParser) -> None:
     """Register CLI flags for `split-child`."""
     add_split_arguments(p)
+    p.add_argument("--dry-run", action="store_true", help="Show what would be done")
     p.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
 
 
@@ -100,8 +101,9 @@ def cmd_split_child(args: argparse.Namespace) -> None:
     _require_initialized_submodules(top, target.commit_hash, target.branch)
 
     new_name = prompt_branch_name(args, "New child branch name: ")
-    _require_clean_worktree(top, target.branch)
+    _require_clean_worktree(top, target.branch, optional_locks=not args.dry_run)
     worktree_path = worktree_choice(args, new_name)
+    _require_rewind_ready(top, target, optional_locks=not args.dry_run)
 
     old_head = target.head
     children = [b for b in all_branch_names() if _get_tree_parent(b) == target.branch]
@@ -114,7 +116,32 @@ def cmd_split_child(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
 
+    kept_range = (
+        f"{target.old_fork}..{target.commit_hash}"
+        if target.old_fork is not None
+        else target.commit_hash
+    )
+    kept_count = len(git_lines("log", "--oneline", kept_range))
     moved_count = len(git_lines("log", "--oneline", f"{target.commit_hash}..{old_head}"))
+
+    print(
+        f"Rewinding '{target.branch}' to {target.commit_hash[:12]} (git reset --hard):",
+        file=sys.stderr,
+    )
+    print(
+        f"  '{target.branch}' ({kept_count} commits) → keeps the work up to the split",
+        file=sys.stderr,
+    )
+    print(f"  '{new_name}' ({moved_count} commits) → new child branch", file=sys.stderr)
+    if children:
+        names = ", ".join(f"'{c}'" for c in children)
+        print(f"  Reparent onto '{new_name}': {names}", file=sys.stderr)
+    if worktree_path:
+        print(f"  Worktree for '{new_name}': {worktree_path}", file=sys.stderr)
+
+    if args.dry_run:
+        return
+
     if not _proceed(
         args,
         f"Rewind '{target.branch}' to the split commit (git reset --hard) and move its "
@@ -142,19 +169,12 @@ def cmd_split_child(args: argparse.Namespace) -> None:
 
     add_split_worktree(worktree_path, new_name, init_submodules=not args.no_submodule_init)
 
-    kept_range = (
-        f"{target.old_fork}..{target.commit_hash}"
-        if target.old_fork is not None
-        else target.commit_hash
-    )
-    kept = git_lines("log", "--oneline", kept_range)
-    moved = git_lines("log", "--oneline", f"{target.commit_hash}..{old_head}")
     print("Split complete:", file=sys.stderr)
     print(
-        f"  '{target.branch}' ({len(kept)} commits) → keeps the work up to the split",
+        f"  '{target.branch}' ({kept_count} commits) → keeps the work up to the split",
         file=sys.stderr,
     )
-    print(f"  '{new_name}' ({len(moved)} commits) → new child branch", file=sys.stderr)
+    print(f"  '{new_name}' ({moved_count} commits) → new child branch", file=sys.stderr)
     if children:
         names = ", ".join(f"'{c}'" for c in children)
         print(f"  Reparented onto '{new_name}': {names}", file=sys.stderr)

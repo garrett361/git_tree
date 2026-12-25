@@ -14,6 +14,7 @@ from git_tree._git import (
     _init_submodules_or_warn,
     _merge_base,
     _resolve_commit,
+    _run,
     current_branch,
     git,
     git_echo_ok,
@@ -120,14 +121,33 @@ def prepare_split(args: argparse.Namespace, *, select_header: Callable[[str], st
     )
 
 
+def _validate_branch_name(name: str) -> None:
+    """Require a literal, unused branch name with no ref-namespace collision."""
+    if not name:
+        raise TreeError("No branch name given.", code=4)
+    if name.startswith("-"):
+        raise TreeError(f"Invalid branch name: '{name}'.", code=4)
+    proc = _run("git", "check-ref-format", "--branch", name, check=False)
+    if proc.returncode != 0 or proc.stdout.removesuffix("\n") != name:
+        raise TreeError(f"Invalid branch name: '{name}'.", code=4)
+    for existing in git_lines("for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"):
+        if existing == name:
+            raise TreeError(f"Branch '{name}' already exists.", code=4)
+        if name.startswith(f"{existing}/") or existing.startswith(f"{name}/"):
+            raise TreeError(
+                f"Branch name '{name}' conflicts with existing branch '{existing}'.",
+                code=4,
+            )
+
+
 def prompt_branch_name(args: argparse.Namespace, prompt_label: str) -> str:
-    """Return `--name` or prompt interactively, refusing an empty name."""
+    """Return `--name` or prompt interactively, validating the branch name up front."""
     name = args.name
     if not name:
         _require_input(args, "new branch name", "--name")
         name = _prompt(prompt_label)
-    if not name:
-        raise TreeError("No branch name given.", code=4)
+    _validate_branch_name(name or "")
+    assert name is not None
     return name
 
 

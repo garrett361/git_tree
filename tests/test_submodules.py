@@ -443,8 +443,9 @@ class TestSplitSubmoduleInit:
         assert "mysub" in exc.value.message
         assert repo.git("rev-parse", "feature") == tip  # refused before mutating
 
+    @pytest.mark.parametrize("dry_run", [False, True])
     def test_child_split_refuses_corrupted_submodule_pointer(
-        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, no_fzf, dry_run: bool
     ) -> None:
         """A dangling `.git` pointer aborts the reset too, so existence alone is not the test.
 
@@ -463,7 +464,14 @@ class TestSplitSubmoduleInit:
 
         with pytest.raises(TreeError) as exc:
             cmd_split_child(
-                cli_args(command="split-child", yes=True, after=c1, name="later", no_worktree=True)
+                cli_args(
+                    command="split-child",
+                    yes=True,
+                    dry_run=dry_run,
+                    after=c1,
+                    name="later",
+                    no_worktree=True,
+                )
             )
 
         assert exc.value.code == 4

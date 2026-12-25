@@ -44,11 +44,10 @@ def cmd_split_parent(args: argparse.Namespace) -> None:
         args, select_header=lambda _: "Select the last commit for the new parent branch"
     )
     parent_name = prompt_branch_name(args, "New parent branch name: ")
+    worktree_path = worktree_choice(args, parent_name)
 
     if not git_echo_ok("branch", parent_name, target.commit_hash):
         raise TreeError(f"Could not create branch '{parent_name}' (see output above).")
-
-    worktree_path = worktree_choice(args, parent_name)
 
     git("config", f"branch.{target.branch}.tree-parent-branch", parent_name)
     _set_fork_commit(target.branch, target.commit_hash)

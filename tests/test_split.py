@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
+from pathlib import Path
 
 import pytest
 
@@ -208,6 +210,19 @@ class TestSplitParentNonInteractive:
         assert "base-bottom" not in graph.parent_of
         assert graph.parent_of["base"] == "base-bottom"
         assert _root_remote(graph, "base") == ("base-bottom", "origin")
+
+    def test_missing_worktree_flag_under_no_input_refuses_before_branch_creation(
+        self, repo: RepoHelper, monkeypatch, no_fzf
+    ) -> None:
+        split_hash = self._feature_with_three_commits(repo)[1].split()[0]
+        monkeypatch.setattr("builtins.input", _no_prompt)
+
+        with pytest.raises(TreeError) as exc:
+            cmd_split_parent(_parent_ns(after=split_hash, name="feature-base", no_input=True))
+
+        assert exc.value.code == 4
+        assert exc.value.kind == "input_required"
+        assert repo.git("rev-parse", "--verify", "refs/heads/feature-base", check=False) == ""
 
 
 class TestSplitChild:
@@ -587,6 +602,226 @@ class TestSplitChild:
         assert exc.value.message == "No branch name given."
         assert repo.git("rev-parse", "feature") == c3
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_child_dry_run_previews_without_mutating(
+        self, repo: RepoHelper, monkeypatch, no_fzf, capsys, tmp_path, json_mode: bool
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        repo.push("feature")
+        repo.git("branch", "topic", c3)
+        repo.set_parent("topic", "feature")
+        monkeypatch.setattr("builtins.input", _no_prompt)
+
+        wt = tmp_path / "wt-later"
+        argv = [
+            "split-child",
+            "--after",
+            c1,
+            "--name",
+            "later",
+            "--worktree",
+            str(wt),
+            "--dry-run",
+        ]
+        if json_mode:
+            argv.append("--json")
+
+        main(argv)
+
+        captured = capsys.readouterr()
+        if json_mode:
+            assert json.loads(captured.out) == {"command": "split-child", "ok": True}
+        else:
+            assert captured.out == ""
+        assert f"Rewinding 'feature' to {c1[:12]} (git reset --hard):" in captured.err
+        assert "'feature' (1 commits) → keeps the work up to the split" in captured.err
+        assert "'later' (2 commits) → new child branch" in captured.err
+        assert "Reparent onto 'later': 'topic'" in captured.err
+        assert f"Worktree for 'later': {wt}" in captured.err
+        assert "pushed" in captured.err
+
+        assert repo.git("rev-parse", "feature") == c3
+        assert repo.git("rev-parse", "HEAD") == c3
+        assert (repo.work / "f3.txt").exists()
+        assert repo.git("rev-parse", "--verify", "refs/heads/later", check=False) == ""
+        assert discover().parent_of["topic"] == "feature"
+        assert not wt.exists()
+
+    def test_child_dry_run_preserves_index_bytes(
+        self, repo: RepoHelper, monkeypatch, no_fzf
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        tracked = repo.work / "f1.txt"
+        stat = tracked.stat()
+        os.utime(tracked, (stat.st_atime + 10, stat.st_mtime + 10))
+        index_path = Path(repo.git("rev-parse", "--git-path", "index"))
+        before = index_path.read_bytes()
+        monkeypatch.setattr("builtins.input", _no_prompt)
+
+        main(["split-child", "--after", c1, "--name", "later", "--no-worktree", "--dry-run"])
+
+        assert index_path.read_bytes() == before
+        assert repo.git("rev-parse", "feature") == c3
+
+    def test_child_dry_run_rechecks_cleanliness_after_worktree_prompt(
+        self, repo: RepoHelper, monkeypatch, no_fzf, capsys
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        tracked = repo.work / "f1.txt"
+        stat = tracked.stat()
+        os.utime(tracked, (stat.st_atime + 10, stat.st_mtime + 10))
+        index_path = Path(repo.git("rev-parse", "--git-path", "index"))
+        before = index_path.read_bytes()
+
+        def edit_during_prompt(_: str) -> str:
+            tracked.write_text("concurrent edit")
+            return "n"
+
+        monkeypatch.setattr("builtins.input", edit_during_prompt)
+
+        with pytest.raises(TreeError, match="uncommitted changes") as exc:
+            cmd_split_child(_child_ns(after=c1, name="later", dry_run=True, yes=False))
+
+        assert exc.value.code == 4
+        assert "Rewinding" not in capsys.readouterr().err
+        assert tracked.read_text() == "concurrent edit"
+        assert index_path.read_bytes() == before
+        assert repo.git("rev-parse", "feature") == c3
+        assert repo.git("rev-parse", "--verify", "refs/heads/later", check=False) == ""
+
+    @pytest.mark.parametrize(
+        "argv_tail",
+        [
+            ["split-parent", "--no-worktree"],
+            ["split-child", "--no-worktree", "-y"],
+            ["split-child", "--no-worktree", "--dry-run"],
+        ],
+    )
+    def test_ambiguous_tag_does_not_bypass_name_validation(
+        self, repo: RepoHelper, capsys, argv_tail: list[str]
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        repo.branch("topic", parent="main")
+        repo.git("tag", "topic")
+
+        for rejected in ("topic", "topic/sub"):
+            with pytest.raises(SystemExit) as exc:
+                main([*argv_tail, "--after", c1, "--name", rejected])
+            assert exc.value.code == 4
+            assert "Rewinding" not in capsys.readouterr().err
+            assert repo.git("rev-parse", "feature") == c3
+
+        main([*argv_tail, "--after", c1, "--name", "heads/topic/sub"])
+        capsys.readouterr()
+        if "--dry-run" in argv_tail:
+            assert repo.git("rev-parse", "feature") == c3
+            assert (
+                repo.git("rev-parse", "--verify", "refs/heads/heads/topic/sub", check=False) == ""
+            )
+        else:
+            assert repo.git("rev-parse", "--verify", "refs/heads/heads/topic/sub") != ""
+
+    def test_child_dry_run_and_real_run_match_on_identical_invocations(
+        self, repo: RepoHelper, monkeypatch, no_fzf, capsys
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        monkeypatch.setattr("builtins.input", _no_prompt)
+
+        missing_wt = ["split-child", "--after", c1, "--name", "later", "--json"]
+        with pytest.raises(SystemExit) as dry_exc:
+            main([*missing_wt, "--dry-run"])
+        dry_err = json.loads(capsys.readouterr().out)
+        with pytest.raises(SystemExit) as real_exc:
+            main([*missing_wt, "-y"])
+        real_err = json.loads(capsys.readouterr().out)
+        assert dry_exc.value.code == real_exc.value.code == 4
+        assert dry_err["error"]["kind"] == real_err["error"]["kind"] == "input_required"
+        assert repo.git("rev-parse", "feature") == c3
+        assert repo.git("rev-parse", "--verify", "refs/heads/later", check=False) == ""
+
+        complete = ["split-child", "--after", c1, "--name", "later", "--no-worktree", "--json"]
+        main([*complete, "--dry-run"])
+        dry_env = json.loads(capsys.readouterr().out)
+        main([*complete, "-y"])
+        real_env = json.loads(capsys.readouterr().out)
+        assert dry_env == real_env == {"command": "split-child", "ok": True}
+
+    def test_child_dry_run_still_validates_preconditions(
+        self, repo: RepoHelper, monkeypatch, no_fzf
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        monkeypatch.setattr("builtins.input", _no_prompt)
+
+        for bad_name in ("main", "bad..name", "-leading", "HEAD"):
+            with pytest.raises(TreeError) as exc:
+                cmd_split_child(
+                    _child_ns(after=c1, name=bad_name, no_worktree=True, dry_run=True, yes=False)
+                )
+            assert exc.value.code == 4
+
+        (repo.work / "f1.txt").write_text("dirty")
+        with pytest.raises(TreeError) as exc:
+            cmd_split_child(
+                _child_ns(after=c1, name="later", no_worktree=True, dry_run=True, yes=False)
+            )
+        assert exc.value.code == 4
+        assert repo.git("rev-parse", "feature") == c3
+
+    @pytest.mark.parametrize(
+        "argv_tail",
+        [
+            ["split-parent", "--no-worktree"],
+            ["split-child", "--no-worktree", "-y"],
+            ["split-child", "--no-worktree", "--dry-run"],
+        ],
+    )
+    def test_rejects_nonliteral_branch_name_at_minus_one(
+        self, repo: RepoHelper, capsys, argv_tail: list[str]
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        repo.git("branch", "topic", c3)
+        repo.set_parent("topic", "feature")
+        repo.git("checkout", "-b", "prior")
+        repo.checkout("feature")
+        repo.git("branch", "-D", "prior")
+
+        with pytest.raises(SystemExit) as exc:
+            main([*argv_tail, "--after", c1, "--name", "@{-1}"])
+
+        assert exc.value.code == 4
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Rewinding" not in captured.err
+        assert repo.git("rev-parse", "--verify", "refs/heads/prior", check=False) == ""
+        assert repo.git("config", "branch.@{-1}.tree-parent-branch", check=False) == ""
+        assert repo.git("rev-parse", "feature") == c3
+        assert discover().parent_of["topic"] == "feature"
+
+    @pytest.mark.parametrize("bad_name", ["main/sub", "topic"])
+    @pytest.mark.parametrize(
+        "argv_tail",
+        [
+            ["split-parent", "--no-worktree"],
+            ["split-child", "--no-worktree", "-y"],
+            ["split-child", "--no-worktree", "--dry-run"],
+        ],
+    )
+    def test_rejects_ref_namespace_collisions(
+        self, repo: RepoHelper, capsys, bad_name: str, argv_tail: list[str]
+    ) -> None:
+        c1, _c2, c3 = self._feature(repo)
+        repo.git("branch", "topic/sub")
+
+        with pytest.raises(SystemExit) as exc:
+            main([*argv_tail, "--after", c1, "--name", bad_name])
+
+        assert exc.value.code == 4
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Rewinding" not in captured.err
+        assert "conflicts with existing branch" in captured.err
+        assert repo.git("rev-parse", "feature") == c3
+
 
 class TestSplitCliSurface:
     @pytest.mark.parametrize("extra", [[], ["--json"]])
@@ -646,8 +881,8 @@ class TestSplitCliSurface:
         assert repo.git("rev-parse", "feature") == tip
         assert repo.git("rev-parse", "--verify", "refs/heads/other", check=False) == ""
 
-    @pytest.mark.parametrize("flag", ["-y", "--yes"])
-    def test_split_parent_rejects_yes(self, flag: str, capsys) -> None:
+    @pytest.mark.parametrize("flag", ["-y", "--yes", "--dry-run"])
+    def test_split_parent_rejects_yes_and_dry_run(self, flag: str, capsys) -> None:
         with pytest.raises(SystemExit) as exc:
             main(["split-parent", flag])
         assert exc.value.code == 2
