@@ -27,6 +27,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
         p.add_argument("branch", nargs="?", help="Branch to detach (default: current)"),
         "git_heads",
     )
+    p.add_argument("--dry-run", action="store_true", help="Show what would be done")
     p.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
 
 
@@ -52,8 +53,13 @@ def cmd_detach(args: argparse.Namespace) -> None:
     print(f"Detaching '{branch}' from '{parent}'.", file=sys.stderr)
     if children:
         print(f"Branch '{branch}' and its children will form a separate tree:", file=sys.stderr)
-        print(format_tree(graph, root=branch, stream=sys.stderr), file=sys.stderr)
+        print(
+            format_tree(graph, root=branch, stream=sys.stderr, optional_locks=not args.dry_run),
+            file=sys.stderr,
+        )
 
+    if args.dry_run:
+        return
     if not _proceed(args, "Proceed?"):
         return
 

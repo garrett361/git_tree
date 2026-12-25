@@ -655,8 +655,10 @@ class TestFlagScoping:
             if name in self._CONFIRMING:
                 assert "-y, --yes" in help_text
                 assert "confirm" in help_text
+                assert "--dry-run" in help_text
             else:
                 assert "-y, --yes" not in help_text
+                assert "--dry-run" not in help_text
 
     @pytest.mark.parametrize(
         "subcmd", ["propagate", "install", "skills", "log", "manpage", "completions"]

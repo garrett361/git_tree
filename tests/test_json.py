@@ -463,6 +463,8 @@ class TestCommandSchemas:
         main(["branch", str(wt_child), "child", "--json"])
         assert json.loads(capsys.readouterr().out) == {"command": "branch", "ok": True}
 
+        main(["rebuild", "child", "--dry-run", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "rebuild", "ok": True}
         main(["rebuild", "child", "-y", "--json"])
         assert json.loads(capsys.readouterr().out) == {"command": "rebuild", "ok": True}
 
@@ -485,6 +487,8 @@ class TestCommandSchemas:
         main(["split-child", "--after", c2, "--name", "child-top", "--no-worktree", "-y", "--json"])
         assert json.loads(capsys.readouterr().out) == {"command": "split-child", "ok": True}
 
+        main(["detach", "--dry-run", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "detach", "ok": True}
         main(["detach", "-y", "--json"])
         assert json.loads(capsys.readouterr().out) == {"command": "detach", "ok": True}
 

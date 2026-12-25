@@ -49,6 +49,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
         p.add_argument("branch", nargs="?", help="Branch to rebuild (default: pick via fzf)"),
         "git_heads",
     )
+    p.add_argument("--dry-run", action="store_true", help="Show what would be done")
     p.add_argument(
         "--force",
         action="store_true",
@@ -133,7 +134,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
             code=4,
         )
 
-    hazards = inspect_worktree_hazards(wt_path)
+    hazards = inspect_worktree_hazards(wt_path, optional_locks=not args.dry_run)
     if hazards.findings:
         if not force:
             raise TreeError(
@@ -156,6 +157,8 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     for i, step in enumerate(steps, 1):
         print(f"  {i}. {step}", file=sys.stderr)
     print(file=sys.stderr)
+    if args.dry_run:
+        return
     if not _proceed(args, "Proceed?"):
         return
 

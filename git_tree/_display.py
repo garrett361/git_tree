@@ -77,6 +77,7 @@ def _git_status_summary(
     snap: BranchSnapshot | None = None,
     *,
     stream: TextIO | None = None,
+    optional_locks: bool = True,
 ) -> str:
     worktree = info.worktree
     if not worktree:
@@ -84,7 +85,11 @@ def _git_status_summary(
 
     parts: list[str] = []
 
-    status = snap.status if snap is not None else _worktree_status(worktree)
+    status = (
+        snap.status
+        if snap is not None
+        else _worktree_status(worktree, optional_locks=optional_locks)
+    )
     if status.conflicted:
         parts.append(_color(f"✘{status.conflicted}", Color.RED, stream=stream))
     if status.staged:
@@ -131,6 +136,7 @@ def format_tree(
     snapshots: dict[str, BranchSnapshot] | None = None,
     *,
     stream: TextIO | None = None,
+    optional_locks: bool = True,
 ) -> str:
     marker = "* " if current == root else ""
     name = f"'{root}'" if stream is sys.stderr else root
@@ -149,6 +155,7 @@ def format_tree(
         remote=tree_remote,
         stream=stream,
         snapshots=snapshots,
+        optional_locks=optional_locks,
     )
     return "\n".join(lines)
 
@@ -164,6 +171,7 @@ def _format_subtree(
     remote: str | None = None,
     stream: TextIO | None = None,
     snapshots: dict[str, BranchSnapshot] | None = None,
+    optional_locks: bool = True,
 ) -> None:
     # The graph is acyclic: discover() prunes any cycle, so this recursion is bounded.
     for i, child in enumerate(children):
@@ -178,7 +186,9 @@ def _format_subtree(
             status = (
                 "[status unavailable]"
                 if snapshots is not None and snap is None
-                else _git_status_summary(child, info, remote, snap, stream=stream)
+                else _git_status_summary(
+                    child, info, remote, snap, stream=stream, optional_locks=optional_locks
+                )
             )
             status_part = f"  {status}" if status else ""
             annotation = f"  {wt}{status_part}"
@@ -214,6 +224,7 @@ def _format_subtree(
                 remote=remote,
                 stream=stream,
                 snapshots=snapshots,
+                optional_locks=optional_locks,
             )
 
 

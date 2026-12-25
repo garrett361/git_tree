@@ -69,7 +69,7 @@ class WorktreeHazards:
         return "\n".join(f"{item.kind}: {item.detail}" for item in self.findings)
 
 
-def inspect_worktree_hazards(wt: Path) -> WorktreeHazards:
+def inspect_worktree_hazards(wt: Path, *, optional_locks: bool = True) -> WorktreeHazards:
     """Inspect each checkout, including gitlinks skipped by git submodule foreach."""
     findings: list[DirtFinding] = []
     try:
@@ -93,7 +93,9 @@ def inspect_worktree_hazards(wt: Path) -> WorktreeHazards:
                 if sub.is_symlink() or not _check_submodule_health(wt, path):
                     findings.append(DirtFinding(DirtKind.UNREADABLE_SUBMODULE, str(sub)))
                 elif (sub / ".git").exists():
-                    findings.extend(inspect_worktree_hazards(sub).findings)
+                    findings.extend(
+                        inspect_worktree_hazards(sub, optional_locks=optional_locks).findings
+                    )
                 elif sub.is_dir() and any(sub.iterdir()):
                     findings.append(DirtFinding(DirtKind.DIRTY, f"uninitialized submodule {sub}"))
             except (OSError, ValueError, RuntimeError) as err:
@@ -105,6 +107,7 @@ def inspect_worktree_hazards(wt: Path) -> WorktreeHazards:
             ignore_submodules="all" if unreadable_submodule else "none",
             untracked_files="normal",
             fail_on_warning=True,
+            optional_locks=optional_locks,
         )
         if status.dirty:
             findings.append(DirtFinding(DirtKind.DIRTY, str(wt)))

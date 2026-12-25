@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -584,3 +585,154 @@ class TestDetachRemoteAnchor:
 
         assert repo.git("config", "--get", "branch.A.remote", check=False) == "origin"
         assert repo.git("config", "--get", "branch.main.remote", check=False) == "origin"
+
+
+class TestDetachDryRun:
+    def _snapshot(self, repo: RepoHelper, worktrees: list[Path]) -> dict[str, object]:
+        indexes = {}
+        for wt in worktrees:
+            idx = wt / repo.git("rev-parse", "--git-path", "index", cwd=wt)
+            indexes[str(wt)] = idx.read_bytes()
+        return {
+            "refs": repo.git("show-ref"),
+            "config": subprocess.run(
+                ["git", "config", "--local", "--list", "-z"],
+                cwd=repo.work,
+                capture_output=True,
+                check=True,
+            ).stdout,
+            "worktrees": subprocess.run(
+                ["git", "worktree", "list", "--porcelain", "-z"],
+                cwd=repo.work,
+                capture_output=True,
+                check=True,
+            ).stdout,
+            "indexes": indexes,
+        }
+
+    def _bump_mtime(self, path: Path) -> None:
+        st = path.stat()
+        os.utime(path, (st.st_atime + 10, st.st_mtime + 10))
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_dry_run_changes_nothing_and_matches_real_preview(
+        self, repo: RepoHelper, tmp_path, monkeypatch, capsys, json_mode: bool
+    ) -> None:
+        repo.git("config", "branch.main.remote", "origin")
+        repo.branch("topic", parent="main")
+        repo.branch("mid", parent="main")
+        wt_mid = repo.worktree("mid", str(tmp_path / "wt-mid"))
+        repo.branch("leaf", parent="mid")
+        wt_leaf = repo.worktree("leaf", str(tmp_path / "wt-leaf"))
+        self._bump_mtime(repo.work / "init.txt")
+        self._bump_mtime(wt_mid / "init.txt")
+        self._bump_mtime(wt_leaf / "init.txt")
+
+        before = self._snapshot(repo, [repo.work, wt_mid, wt_leaf])
+        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
+
+        extra = ["--json"] if json_mode else []
+        main(["detach", "mid", "--dry-run", *extra])
+        dry = capsys.readouterr()
+
+        assert self._snapshot(repo, [repo.work, wt_mid, wt_leaf]) == before
+        assert repo.git("config", "--get", "branch.mid.remote", check=False) == ""
+        assert "Detaching 'mid' from 'main'." in dry.err
+        assert "Branch 'mid' and its children will form a separate tree:" in dry.err
+        assert "└── 'leaf'" in dry.err
+        if json_mode:
+            assert json.loads(dry.out) == {"command": "detach", "ok": True}
+        else:
+            assert dry.out == ""
+
+        main(["detach", "mid", "-y", *extra])
+        real = capsys.readouterr()
+
+        assert real.out == dry.out
+        assert real.err.startswith(dry.err)
+        assert "mid" not in discover().parent_of
+        assert discover().parent_of["leaf"] == "mid"
+        assert repo.git("config", "--get", "branch.mid.remote") == "origin"
+
+    def test_dry_run_overrides_yes_on_leaf_branch(
+        self, repo: RepoHelper, monkeypatch, capsys
+    ) -> None:
+        repo.branch("leaf", parent="main")
+        self._bump_mtime(repo.work / "init.txt")
+        before = self._snapshot(repo, [repo.work])
+        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
+
+        main(["detach", "leaf", "--dry-run", "-y"])
+        dry = capsys.readouterr()
+
+        assert dry.out == ""
+        assert dry.err == "Detaching 'leaf' from 'main'.\n"
+        assert self._snapshot(repo, [repo.work]) == before
+
+        main(["detach", "leaf", "-y"])
+        real = capsys.readouterr()
+        assert real.err.startswith(dry.err)
+        assert "leaf" not in discover().parent_of
+
+    def test_dry_run_matches_real_on_cyclic_config(
+        self, repo: RepoHelper, monkeypatch, capsys
+    ) -> None:
+        repo.git("branch", "a")
+        repo.git("branch", "b")
+        repo.set_parent("a", "b")
+        repo.set_parent("b", "a")
+        before = self._snapshot(repo, [repo.work])
+        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
+
+        main(["detach", "a", "--dry-run"])
+        dry = capsys.readouterr()
+
+        assert self._snapshot(repo, [repo.work]) == before
+        assert "'a' → 'b' → 'a'" in dry.err
+        assert "Detaching 'a' from 'b'." in dry.err
+
+        main(["detach", "a", "-y"])
+        real = capsys.readouterr()
+        assert real.err.startswith(dry.err)
+        assert "a" not in discover().parent_of
+
+    @pytest.mark.parametrize(
+        ("setup", "argv", "expected_code", "expected_kind"),
+        [
+            ("root", ["detach", "main"], 5, "not_a_tree_branch"),
+            ("untracked", ["detach", "orphan"], 5, "not_a_tree_branch"),
+            ("missing", ["detach", "no-such-branch"], 5, "not_a_tree_branch"),
+            ("detached", ["detach"], 4, "precondition"),
+        ],
+    )
+    def test_refusal_classes_match_real_run(
+        self,
+        repo: RepoHelper,
+        capsys,
+        setup: str,
+        argv: list[str],
+        expected_code: int,
+        expected_kind: str,
+    ) -> None:
+        if setup == "untracked":
+            repo.git("branch", "orphan")
+        elif setup == "detached":
+            repo.git("checkout", "--detach", "HEAD")
+
+        before = self._snapshot(repo, [repo.work])
+
+        with pytest.raises(SystemExit) as dry_exc:
+            main([*argv, "--dry-run", "--json"])
+        dry_cap = capsys.readouterr()
+        assert self._snapshot(repo, [repo.work]) == before
+
+        with pytest.raises(SystemExit) as real_exc:
+            main([*argv, "-y", "--json"])
+        real_cap = capsys.readouterr()
+
+        assert dry_exc.value.code == real_exc.value.code == expected_code
+        dry_env = json.loads(dry_cap.out)
+        real_env = json.loads(real_cap.out)
+        assert dry_env == real_env
+        assert dry_env["error"]["kind"] == expected_kind
+        assert dry_cap.err == real_cap.err
