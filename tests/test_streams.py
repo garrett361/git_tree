@@ -164,6 +164,7 @@ class TestGitEchoAndColor:
     def test_color_follows_stderr_tty_no_color_and_json_mode(
         self, repo: RepoHelper, tmp_path: Path, monkeypatch, capsys
     ) -> None:
+        monkeypatch.setenv("TERM", "xterm-256color")
         repo.branch("feat", parent="main")
         wt = repo.worktree("feat", str(tmp_path / "wt-feat"))
         monkeypatch.delenv("NO_COLOR", raising=False)
@@ -182,7 +183,7 @@ class TestGitEchoAndColor:
         main(["propagate", "main", "-y", "--json"])
         captured = capsys.readouterr()
         assert json.loads(captured.out)["ok"] is True
-        assert "\033[" not in captured.err
+        assert "\033" not in captured.err
 
 
 class TestPromptsOnStderr:

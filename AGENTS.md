@@ -26,7 +26,7 @@ The parser in `cli.py` is the single source of truth: those three edits wire dis
 
 **Load-bearing placements** (each looks misplaced out of context, but moving it creates an import cycle):
 
-- `Color`, `_set_color_disabled`, `_use_color`, and `_color` live in `_git` because `git_echo` dims its own output.
+- `Color`, `_set_color_disabled`, `_use_color`, and `_color` live in `_git` because `git_echo` dims its own output and `_run` sets `TERM=dumb` for git subprocesses when color is disabled under `--json`.
 - `_tree_json` lives in `_display`, not `_graph`, because it shares `BranchSnapshot`, `_pending_commit_count`, and `_ahead_behind` with `format_tree` and `_hydrate`.
 - Helpers shared by multiple commands (such as `_remove_blocking_dirt`) live in `_guards` or `_engine` so command modules never import each other.
 

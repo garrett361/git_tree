@@ -51,13 +51,14 @@ def _run(
     cwd: Path | str | None = None,
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    extra = {**(env or {}), "TERM": "dumb"} if _COLOR_DISABLED else env
     return subprocess.run(
         args,
         check=check,
         capture_output=True,
         text=True,
         cwd=cwd,
-        env={**os.environ, **env} if env else None,
+        env={**os.environ, **extra} if extra else None,
     )
 
 
