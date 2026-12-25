@@ -571,14 +571,14 @@ class TestExitCodeClassification:
         assert env["error"]["kind"] == "precondition"
         assert env["error"]["code"] == 4
 
-    def test_branch_disjoint_history_exits_4(self, repo: RepoHelper, capsys, tmp_path) -> None:
+    def test_attach_disjoint_history_exits_4(self, repo: RepoHelper, capsys) -> None:
         repo.git("checkout", "--orphan", "lonely")
         (repo.work / "lonely.txt").write_text("lonely")
         repo.git("add", "lonely.txt")
         repo.git("commit", "-m", "lonely")
         repo.checkout("main")
         with pytest.raises(SystemExit) as exc:
-            main(["branch", str(tmp_path / "wt-lonely"), "lonely", "--parent", "main", "--json"])
+            main(["attach", "main", "lonely", "--json"])
         assert exc.value.code == 4
         env = json.loads(capsys.readouterr().out)
         assert env["error"]["kind"] == "precondition"

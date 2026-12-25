@@ -192,8 +192,7 @@ def test_stale_rebase_preserves_scope_and_confirmation(repo: RepoHelper, capsys,
 def test_attach_repairs_stale_descendant(repo: RepoHelper, capsys, cmd) -> None:
     boundary = _stale_stack(repo)
     err = _run_json_error(cmd, capsys)
-    wt = repo.work.parent / "série with spaces"
-    assert err["remedy"] == ["git", "-C", str(wt), "tree", "attach", "P", "--fork", boundary]
+    assert err["remedy"] == ["git", "tree", "attach", "P", "C", "--fork", boundary]
     _run_remedy(err["remedy"])
     assert repo.git("config", "branch.C.tree-fork-commit") == boundary
     _retry(cmd, capsys)

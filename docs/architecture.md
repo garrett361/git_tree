@@ -6,7 +6,7 @@
 - **Branch**: a local ref participating in a tree. Non-root branches have a recorded parent and fork commit; root branches have no parent edge and no `BranchInfo` entry.
 - **Parent edge**: the directed dependency `parent -> child` saying that `child` stacks its own commits on top of `parent`.
 - **Fork commit**: the commit on `child`'s history separating upstream history from `child`'s own commits (normally the `parent` tip `child` was last rebased onto). It is the exclude boundary passed to `git rebase --onto <parent> <fork>`.
-- **Worktree**: a git checkout of a branch. In practice most non-root branches live in linked worktrees so the whole tree stays checked out at once, though a non-root branch can live in the primary worktree or have no worktree at all (for example after `split-parent --no-worktree`); cascades require every in-scope branch to have a worktree.
+- **Worktree**: a git checkout of a branch. In practice most non-root branches live in linked worktrees so the whole tree stays checked out at once, though a non-root branch can live in the primary worktree or have no worktree at all (for example after `split-parent --no-worktree` or `attach <parent> <branch>`); cascades require every in-scope branch to have a worktree.
 - **Cascade**: a breadth-first traversal (`Graph.downstream_from()`) that rebases every descendant of a changed branch in topological order (parents before children).
 - **Resume**: continuing a cascade that halted on a merge conflict by finishing the interrupted rebase, recording its actual replay base, rebasing onto the live parent if it moved while paused, and continuing through the remaining descendants.
 
@@ -79,7 +79,7 @@ stdout carries data only (the human tree view, the human `skills` listing, `log`
 Only three cases can supply `error.remedy` argv. Previews and all other refusals give guidance only.
 
 - On an exit 3 conflict in a rebase git-tree owns, resolve and stage the files before running `propagate`. The resume preserves `--no-descendants` and `--no-auto-rerere`.
-- For one stale fork, retry the named rebase with `--fork`, preserving scope, rerere settings and any explicit `-y`. For a stale descendant, run `attach --fork` in its worktree and retry the original command.
+- For one stale fork, retry the named rebase with `--fork`, preserving scope, rerere settings and any explicit `-y`. For a stale descendant, run `attach <parent> <branch> --fork` and retry the original command.
 - If push lacks a root remote and the repository has exactly one remote, set it with `git config` and retry the push.
 
 ## 7. Code structure

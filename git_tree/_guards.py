@@ -266,8 +266,7 @@ def _require_fresh_forks(
             remedy.extend(rebase_flags or [])
             fix = shlex.join(remedy)
         else:
-            assert info and info.worktree
-            remedy = ["git", "-C", str(info.worktree), "tree", "attach", parent, "--fork", boundary]
+            remedy = ["git", "tree", "attach", parent, b, "--fork", boundary]
             fix = f"{shlex.join(remedy)}, then re-run"
         lines += [
             f"  '{b}': its first {copies} commits copy commits '{parent}' already has, so the "

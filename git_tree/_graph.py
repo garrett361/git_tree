@@ -12,6 +12,7 @@ from git_tree._errors import TreeError
 from git_tree._git import (
     _active_rebase_branch,
     _all_branch_config,
+    _branch_ref,
     _branch_remote,
     _get_fork_commit,
     _resolve_commit,
@@ -29,7 +30,7 @@ def _resolve_fork_arg(branch: str, commit: str) -> str:
     sha = _resolve_commit(commit)
     if not sha:
         raise TreeError(f"Option --fork '{commit}' is not a commit.", code=4)
-    if not git_ok("merge-base", "--is-ancestor", sha, branch):
+    if not git_ok("merge-base", "--is-ancestor", sha, _branch_ref(branch)):
         raise TreeError(
             f"Option --fork '{commit}' is not an ancestor of '{branch}'; the fork must be on "
             f"'{branch}'s own history, since the commits after it are what gets replayed.",

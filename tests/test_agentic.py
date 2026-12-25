@@ -425,10 +425,13 @@ class TestCompletionGeneration:
         for name in ("propagate", "rebase", "attach", "detach", "remove", "rebuild", "push"):
             assert "__git_heads" in self._arm(zsh, name)
             assert foreach in self._arm(bash, name)
+        assert ":parent:__git_heads" in self._arm(zsh, "attach")
+        assert ":branch:__git_heads" in self._arm(zsh, "attach")
         for name in ("split-parent", "split-child"):
             assert "__git_heads" in self._arm(zsh, name)  # --after
             assert "_directories" in self._arm(zsh, name)  # --worktree
-        assert "_directories" in self._arm(zsh, "branch")  # path
+        assert ":path:_directories" in self._arm(zsh, "branch")
+        assert "':name:'" in self._arm(zsh, "branch")
         assert "compgen -d" in self._arm(bash, "branch")
         assert ":shell:(zsh bash)" in self._arm(zsh, "completions")
         assert 'compgen -W "zsh bash"' in self._arm(bash, "completions")
@@ -580,6 +583,12 @@ class TestHelpCompleteness:
 
         attach_fork = next(a for a in subs["attach"]._actions if "--fork" in a.option_strings)
         assert attach_fork.help and len(attach_fork.help) < 220
+        attach_help = subs["attach"].format_help()
+        assert "[parent] [branch]" in attach_help
+
+        branch_help = subs["branch"].format_help()
+        assert "adopt" not in branch_help.lower()
+        assert "Refuses existing branches" in branch_help
 
         propagate_help = subs["propagate"].format_help()
         assert "subtree" in propagate_help and "siblings" in propagate_help

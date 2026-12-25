@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 
@@ -9,6 +10,7 @@ from git_tree._cmd_attach import cmd_attach
 from git_tree._cmd_detach import cmd_detach
 from git_tree._errors import TreeError
 from git_tree._graph import discover, roots
+from git_tree.cli import main
 
 from .conftest import RepoHelper, _git, cli_args
 
@@ -100,11 +102,7 @@ class TestAttach:
             assert "feature" not in discover().parent_of
 
     def test_attach_disjoint_history_clean_error(self, repo: RepoHelper, tmp_path) -> None:
-        """Attaching to a branch with no common history is a TreeError, not a traceback.
-
-        Reaches _register_child's own "No common history" guard, which cmd_branch's
-        separate guard does not exercise (cmd_attach is the only caller that can reach it
-        without a precomputed fork)."""
+        """Attaching to a branch with no common history raises TreeError."""
         orphan_wt = tmp_path / "orphan-wt"
         repo.git("worktree", "add", "--detach", str(orphan_wt))
         _git("checkout", "--orphan", "orphan", cwd=orphan_wt)
@@ -257,6 +255,219 @@ class TestAttachForkCommit:
         assert exc.value.code == 4
         assert repo.git("config", "--get", "branch.b.tree-parent-branch", check=False) == ""
         assert repo.git("config", "--get", "branch.b.tree-fork-commit", check=False) == ""
+
+
+class TestAttachNamedBranch:
+    def test_attaches_named_branch_from_other_worktree_identically(
+        self, repo: RepoHelper, monkeypatch, tmp_path
+    ) -> None:
+        repo.commit("m1.txt", "m1", "M1")
+        repo.git("branch", "a")
+        wt_a = repo.worktree("a", str(tmp_path / "wt-a"))
+        (wt_a / "a.txt").write_text("a")
+        repo.git("add", "a.txt", cwd=wt_a)
+        repo.git("commit", "-m", "A1", cwd=wt_a)
+
+        repo.git("branch", "b")
+        wt_b = repo.worktree("b", str(tmp_path / "wt-b"))
+        (wt_b / "b.txt").write_text("b")
+        repo.git("add", "b.txt", cwd=wt_b)
+        repo.git("commit", "-m", "B1", cwd=wt_b)
+
+        repo.commit("m2.txt", "m2", "M2")
+
+        cmd_attach(_ns(parent="main", branch="a"))
+        parent_remote = repo.git("config", "branch.a.tree-parent-branch")
+        fork_remote = repo.git("config", "branch.a.tree-fork-commit")
+
+        monkeypatch.chdir(wt_b)
+        cmd_attach(_ns(parent="main"))
+        parent_local = repo.git("config", "branch.b.tree-parent-branch")
+        fork_local = repo.git("config", "branch.b.tree-fork-commit")
+
+        assert parent_remote == parent_local == "main"
+        assert fork_remote == fork_local == repo.git("merge-base", "main", "a")
+
+    def test_attaches_branch_without_worktree_and_from_detached_head(
+        self, repo: RepoHelper
+    ) -> None:
+        repo.git("branch", "no-wt")
+        repo.git("checkout", "--detach")
+
+        cmd_attach(_ns(parent="main", branch="no-wt"))
+
+        assert discover().parent_of["no-wt"] == "main"
+        assert repo.git("config", "branch.no-wt.tree-fork-commit") == repo.git("rev-parse", "main")
+
+    def test_two_step_adoption_of_non_descendant_warns_and_records_merge_base(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        repo.git("branch", "feature")
+        repo.checkout("feature")
+        repo.commit("x.txt", "x", "diverge on feature")
+        repo.checkout("main")
+        repo.commit("m2.txt", "m2", "advance main")
+
+        wt = tmp_path / "wt-feature"
+        repo.git("worktree", "add", str(wt), "feature")
+        cmd_attach(_ns(parent="main", branch="feature"))
+
+        assert discover().parent_of["feature"] == "main"
+        assert "does not appear to descend" in capsys.readouterr().err
+        fork = repo.git("config", "branch.feature.tree-fork-commit")
+        assert fork == repo.git("merge-base", "main", "feature")
+        assert fork != repo.git("rev-parse", "main")
+
+    def test_named_branch_reattach_keeps_valid_fork_and_honors_explicit_fork(
+        self, repo: RepoHelper, tmp_path, capsys
+    ) -> None:
+        repo.commit("m.txt", "m1", "M1")
+        m1 = repo.head
+        repo.branch("b", parent="main")
+        repo.git("config", "branch.b.tree-fork-commit", m1)
+        wt_b = repo.worktree("b", str(tmp_path / "wt-b"))
+        (wt_b / "b1.txt").write_text("b1")
+        repo.git("add", "b1.txt", cwd=wt_b)
+        repo.git("commit", "-m", "B1", cwd=wt_b)
+        b1 = repo.git("rev-parse", "b")
+        (wt_b / "b2.txt").write_text("b2")
+        repo.git("add", "b2.txt", cwd=wt_b)
+        repo.git("commit", "-m", "B2", cwd=wt_b)
+
+        repo.git("commit", "--amend", "-m", "M1 rewritten")
+        cmd_attach(_ns(parent="main", branch="b"))
+        assert repo.git("config", "branch.b.tree-fork-commit") == m1
+        assert f"(kept fork {m1[:9]})" in capsys.readouterr().err
+
+        cmd_attach(_ns(parent="main", branch="b", fork=b1[:9]))
+        assert repo.git("config", "branch.b.tree-fork-commit") == b1
+        assert "does not appear to descend" not in capsys.readouterr().err
+
+    def test_named_branch_rejects_nonexistent_self_and_cycle(self, repo: RepoHelper) -> None:
+        repo.git("tag", "v1")
+        for bad in ("v1", "origin/main", "no-such-branch"):
+            with pytest.raises(TreeError) as exc:
+                cmd_attach(_ns(parent="main", branch=bad))
+            assert exc.value.code == 4
+            assert "No such branch" in exc.value.message
+            assert (
+                repo.git("config", "--get", f"branch.{bad}.tree-parent-branch", check=False) == ""
+            )
+
+        repo.branch("a", parent="main")
+        repo.branch("b", parent="a")
+        with pytest.raises(TreeError) as exc:
+            cmd_attach(_ns(parent="a", branch="a"))
+        assert exc.value.code == 4
+        with pytest.raises(TreeError) as exc:
+            cmd_attach(_ns(parent="b", branch="a"))
+        assert exc.value.code == 4
+        assert discover().parent_of["a"] == "main"
+
+    def test_named_branch_rejects_disjoint_history_from_other_worktree(
+        self, repo: RepoHelper, tmp_path
+    ) -> None:
+        orphan_wt = tmp_path / "orphan-wt"
+        repo.git("worktree", "add", "--detach", str(orphan_wt))
+        _git("checkout", "--orphan", "orphan", cwd=orphan_wt)
+        (orphan_wt / "o.txt").write_text("orphan")
+        _git("add", "o.txt", cwd=orphan_wt)
+        _git("commit", "-m", "orphan root", cwd=orphan_wt)
+        repo.git("worktree", "remove", str(orphan_wt))
+
+        with pytest.raises(TreeError) as exc:
+            cmd_attach(_ns(parent="main", branch="orphan"))
+        assert exc.value.code == 4
+        assert "No common history" in exc.value.message
+        assert "orphan" not in discover().parent_of
+
+    def test_same_named_tag_does_not_corrupt_fork_or_bypass_ancestry(
+        self, repo: RepoHelper
+    ) -> None:
+        repo.git("branch", "side")
+        repo.checkout("side")
+        repo.commit("s1.txt", "s1", "S1")
+        side_tip = repo.head
+
+        repo.checkout("main")
+        repo.commit("m1.txt", "m1", "M1")
+        m1 = repo.head
+        repo.git("checkout", "-b", "feature")
+        repo.commit("f1.txt", "f1", "F1")
+        f1 = repo.head
+        repo.checkout("main")
+
+        repo.git("tag", "feature", side_tip)
+
+        with pytest.raises(TreeError) as exc:
+            cmd_attach(_ns(parent="main", branch="feature", fork=side_tip))
+        assert exc.value.code == 4
+        assert repo.git("config", "--get", "branch.feature.tree-parent-branch", check=False) == ""
+        assert repo.git("config", "--get", "branch.feature.tree-fork-commit", check=False) == ""
+
+        cmd_attach(_ns(parent="main", branch="feature"))
+        assert repo.git("config", "branch.feature.tree-parent-branch") == "main"
+        assert repo.git("config", "branch.feature.tree-fork-commit") == m1
+
+        repo.git("commit", "--amend", "-m", "M1 rewritten")
+        cmd_attach(_ns(parent="main", branch="feature"))
+        assert repo.git("config", "branch.feature.tree-fork-commit") == m1
+
+        cmd_attach(_ns(parent="main", branch="feature", fork=f1))
+        assert repo.git("config", "branch.feature.tree-fork-commit") == f1
+
+    def test_same_named_tag_on_parent_resolves_parent_branch(self, repo: RepoHelper) -> None:
+        base_old = repo.head
+        repo.git("checkout", "-b", "base")
+        repo.commit("b1.txt", "b1", "B1")
+        b1 = repo.head
+        repo.git("branch", "feature")
+        repo.checkout("main")
+        repo.git("tag", "base", base_old)
+
+        cmd_attach(_ns(parent="base", branch="feature"))
+        assert repo.git("config", "branch.feature.tree-parent-branch") == "base"
+        assert repo.git("config", "branch.feature.tree-fork-commit") == b1
+
+    def test_legacy_heads_prefixed_config_works_for_forest_and_implicit_attach(
+        self, repo: RepoHelper, capsys
+    ) -> None:
+        repo.git("branch", "side")
+        repo.checkout("side")
+        repo.commit("side.txt", "side", "Side")
+        side_tip = repo.head
+
+        repo.checkout("main")
+        repo.commit("m1.txt", "m1", "M1")
+        m1 = repo.head
+        repo.git("checkout", "-b", "stable")
+        repo.commit("s1.txt", "s1", "S1")
+        s1 = repo.head
+        repo.git("branch", "leaf")
+        repo.git("tag", "stable", side_tip)
+
+        repo.git("config", "branch.heads/stable.tree-parent-branch", "main")
+        repo.git("config", "branch.heads/stable.tree-fork-commit", m1)
+        repo.git("config", "branch.leaf.tree-parent-branch", "heads/stable")
+        repo.git("config", "branch.leaf.tree-fork-commit", s1)
+
+        capsys.readouterr()
+        main(["--json"])
+        forest = json.loads(capsys.readouterr().out)
+        by = {b["name"]: b for b in forest["branches"]}
+        assert by["heads/stable"]["parent"] == "main"
+        assert by["leaf"]["parent"] == "heads/stable"
+
+        cmd_attach(_ns(parent="main"))
+        assert repo.git("config", "branch.heads/stable.tree-parent-branch") == "main"
+        assert repo.git("config", "branch.heads/stable.tree-fork-commit") == m1
+
+        cmd_attach(_ns(parent="main", fork=s1))
+        assert repo.git("config", "branch.heads/stable.tree-fork-commit") == s1
+
+        with pytest.raises(TreeError) as exc:
+            cmd_attach(_ns(parent="main", fork=side_tip))
+        assert exc.value.code == 4
 
 
 class TestDetach:

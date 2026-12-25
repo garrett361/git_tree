@@ -11,20 +11,14 @@ git tree --json
 
 This reports the whole forest even when the current branch is not in a tree, and it includes broken branches the normal display omits. Read `current`, `cycles`, and per branch `orphaned_parent`, `cyclic`, `worktree`, `dirty`, `conflicted`, `rebase_in_progress`, `stale_fork`.
 
-**Report the diagnosis before changing anything.** These fixes delete worktrees and rewrite tree
-structure. Apply one at a time and re-run `git tree --json` after each, since one broken edge
-often masks another. Never hand-edit `branch.<name>.tree-parent-branch` or
-`branch.<name>.tree-fork-commit`; to set the fork, use `git tree attach <parent> --fork <commit>`.
+**Report the diagnosis before changing anything.** These fixes delete worktrees and rewrite tree structure. Apply one at a time and re-run `git tree --json` after each, since one broken edge often masks another. Never hand-edit `branch.<name>.tree-parent-branch` or `branch.<name>.tree-fork-commit`; to set the fork, use `git tree attach <parent> <branch> --fork <commit>`.
 
 ## `stale_fork: <sha>`, or a refusal with `kind: stale_fork`
 
-The branch does not descend from its parent, and its replay range opens with its own copies of
-commits the parent already has, usually because the parent was rewritten after the branch stacked
-on it. A cascade would replay those copies and conflict. `<sha>` is the last copy, so the fix is to
-record it as the fork, from the branch's own worktree:
+The branch does not descend from its parent, and its replay range opens with its own copies of commits the parent already has, usually because the parent was rewritten after the branch stacked on it. A cascade would replay those copies and conflict. `<sha>` is the last copy, so the fix is to record it as the fork:
 
 ```sh
-git tree attach <parent> --fork <sha>
+git tree attach <parent> <branch> --fork <sha>
 ```
 
 Confirm with the user first that the commits up to `<sha>` really are copies. Matching subjects are not enough; check the patches with `git cherry -v <parent> <sha> <fork>`, where `<fork>` is the branch's `fork_commit` from `git tree --json` (its recorded `tree-fork-commit` when valid, else `git merge-base <parent> <branch>`). Every line it prints must start with `-`. For the branch that `git tree rebase` is moving, `git tree rebase <target> <branch> --fork <sha>` does the same in one step. If the detection is wrong, re-run the refused command with `--allow-stale-fork`.
@@ -35,15 +29,10 @@ The configured parent no longer exists, so the edge was dropped. **Repair the ed
 
 Ask which branch it should hang from, then repair the edge:
 
-- `git tree attach <new-parent>` records the edge, rewriting no history, so it is correct whether
-  or not the branch already sits on that parent. This one acts on the **current** branch, so run
-  it from that branch's own worktree.
-- `git tree detach <branch> -y` instead, to leave it as its own root. It names its branch, so it
-  runs from anywhere.
+- `git tree attach <new-parent> <branch>` records the edge, rewriting no history, so it is correct whether or not the branch already sits on that parent. It names its branch and needs no worktree, so it runs from anywhere.
+- `git tree detach <branch> -y` instead, to leave it as its own root. It names its branch, so it runs from anywhere.
 
-If the commits also need to move onto the new parent, run
-`git tree rebase <new-parent> <branch> -y` as a second step, *after* `attach` has repaired the
-edge. That one names its branch too.
+If the commits also need to move onto the new parent, run `git tree rebase <new-parent> <branch> -y` as a second step, *after* `attach` has repaired the edge.
 
 ## `cyclic: true`, non-empty `cycles`
 
@@ -109,9 +98,7 @@ each resolution, before running any git-tree command over that branch.
 
 ## Not breakage
 
-- `Not on a tree-branch.`: the branch was never registered. Use `git tree --json` for the forest,
-  or register the branch you are on with `git tree attach <parent>`. (`git tree branch` does not
-  do this: it creates or adopts a *child* branch at a new worktree path.)
+- `Not on a tree-branch.`: the branch was never registered. Use `git tree --json` for the forest, or register it with `git tree attach <parent> <branch>` (omit `<branch>` for the current branch). (`git tree branch` does not do this: it creates a *new* child branch at a new worktree path.)
 - Expect `Confirmation required. Pass -y/--yes.` under `--json`, which never prompts. Re-run with `-y`. Resume commands need no `-y`.
 - On `lease_rejected`, fetch and inspect every branch in the push. Rebase or merge to preserve remote commits before pushing again. Fetching advances the lease, so retrying blindly can overwrite those commits.
 - `(stale - run propagate first)` from `push`: the branch is behind its parent. Propagate, then

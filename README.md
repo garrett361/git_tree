@@ -43,7 +43,7 @@ Run `git tree skills` to list the bundled skills and their destinations. Skills 
 Run `git tree -h` for the full command list and JSON contract, and `git tree <cmd> -h` for each command's arguments and flags.
 
 - **Inspect**: `git tree` shows branch status across the tree; `log` shows a `git log` graph for the tree.
-- **Shape**: `branch` creates or adopts a child branch with a worktree; `split-parent` and `split-child` split the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
+- **Shape**: `branch` creates a new child branch with a worktree; `split-parent` and `split-child` split the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
 - **Cascade and push**: `propagate` cascades a branch's changes to its descendants (and resumes after a conflict); `rebase` reparents a branch onto a new base, rebases it there, and cascades; `push` force-pushes a branch and its descendants with lease checks.
 - **Tooling**: `install`, `skills`, `manpage`, and `completions` install or list bundled agent skills and the man page, and emit shell completions. Diagnostics (echoed git commands, previews, prompts, warnings, errors) always go to stderr; scripts and AI agents can pass `--json` on any command except `log`, `manpage`, and `completions` for one JSON object on stdout.
 
@@ -123,7 +123,7 @@ git tree detach && git tree attach fused-rmsnorm-kernel
 
 `git tree rebase` reparents a branch (the second argument, or the current branch) onto `<target>` and rebases the branch's own commits there, excluding the old parent's now-redundant commits (via the recorded fork boundary, so a squash-merged parent's commits drop out), then cascades the result to every descendant. Think of it as three steps:
 
-1. `git tree attach <target>`: record the new parent (no history change).
+1. `git tree attach <target> [branch]`: record the new parent (no history change).
 2. rebase the branch itself onto `<target>`.
 3. `git tree propagate`: cascade the descendants.
 

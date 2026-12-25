@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
+    _branch_ref,
     _get_fork_commit,
     _get_tree_parent,
     _merge_base,
@@ -31,6 +32,12 @@ def arguments(p: argparse.ArgumentParser) -> None:
         p.add_argument("parent", nargs="?", help="Parent branch (fzf if omitted)"),
         "git_heads",
     )
+    _set_completer(
+        p.add_argument(
+            "branch", nargs="?", help="Local branch to attach (default: current branch)"
+        ),
+        "git_heads",
+    )
     p.add_argument(
         "--fork",
         metavar="COMMIT",
@@ -42,13 +49,18 @@ def arguments(p: argparse.ArgumentParser) -> None:
 
 @subcommand(
     "attach",
-    "Attach current branch to tree",
-    description="Record the current branch's parent edge and fork commit in git config without "
-    "rewriting history.",
+    "Attach a branch to the tree",
+    description="Record a branch's parent edge and fork commit in git config without rewriting "
+    "history.",
     arguments=arguments,
 )
 def cmd_attach(args: argparse.Namespace) -> None:
-    branch = current_branch()
+    if args.branch is not None:
+        branch: str = args.branch
+        if not local_branch_exists(branch):
+            raise TreeError(f"No such branch: '{branch}'.", code=4)
+    else:
+        branch = current_branch()
     parent: str | None = args.parent
 
     if not parent:
@@ -82,7 +94,7 @@ def cmd_attach(args: argparse.Namespace) -> None:
         kept_fork = None
         if _get_tree_parent(branch) == parent:
             recorded = _get_fork_commit(branch, parent)
-            merge_base = _merge_base(parent, branch)
+            merge_base = _merge_base(_branch_ref(parent), _branch_ref(branch))
             if (
                 recorded
                 and merge_base

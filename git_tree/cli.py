@@ -84,7 +84,7 @@ JSON contract (--json, accepted before or after any JSON-capable subcommand):
     A conflict in a git-tree rebase (exit 3): resolve and stage, then resume
     with propagate, preserving --no-descendants and --no-auto-rerere.
     One stale fork: rebase --fork with the same scope and rerere settings
-    (-y only if supplied), or attach --fork in the descendant's worktree.
+    (-y only if supplied), or attach <parent> <branch> --fork for a descendant.
     Missing root remote on push with exactly one remote: set it via git config.
   Specific error.kind values (beyond the exit-code defaults above):
     input_required         interactive value required under --no-input/--json

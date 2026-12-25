@@ -409,16 +409,14 @@ class TestStaleFork:
         assert exc.value.kind == "stale_fork"
         assert exc.value.code == 4
         assert exc.value.branches == ["C"]
-        assert f"git -C '{tmp_path / 'wt C'}' tree attach P --fork {b_copy}," in exc.value.message
+        assert f"git tree attach P C --fork {b_copy}," in exc.value.message
         assert repo.git("rev-parse", "C") == c_tip
 
     def test_printed_attach_remedy_replays_only_own_commits(
         self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
         b_copy, _ = _stale_child(repo, monkeypatch, tmp_path)
-        monkeypatch.chdir(tmp_path / "wt C")
-        cmd_attach(cli_args(parent="P", fork=b_copy))
-        monkeypatch.chdir(repo.work)
+        cmd_attach(cli_args(parent="P", branch="C", fork=b_copy))
 
         cmd_propagate(cli_args(branch="P", yes=True))
 

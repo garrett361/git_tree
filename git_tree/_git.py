@@ -239,19 +239,28 @@ def _gitlink_paths(commit: str, *, cwd: Path | str | None = None) -> list[str]:
     return paths
 
 
+def _branch_ref(name: str) -> str:
+    """Return `refs/heads/<name>` when that local branch exists, else `name` unchanged."""
+    if local_branch_exists(name):
+        return f"refs/heads/{name}"
+    return name
+
+
 def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str:
     """Return the stored fork commit when it is an ancestor of branch, else merge-base."""
+    branch_ref = _branch_ref(branch)
+    parent_ref = _branch_ref(parent)
     if stored is None:
         stored = git("config", f"branch.{branch}.tree-fork-commit", check=False)
     if (
         stored
         and git_ok("rev-parse", "--verify", stored)
-        and git_ok("merge-base", "--is-ancestor", stored, branch)
+        and git_ok("merge-base", "--is-ancestor", stored, branch_ref)
     ):
         return stored
     # A branch whose configured parent shares no history has no merge-base; return ""
     # rather than crashing so read-only paths like `--json` degrade gracefully.
-    return _merge_base(parent, branch)
+    return _merge_base(parent_ref, branch_ref)
 
 
 def _set_fork_commit(branch: str, commit: str) -> None:
@@ -297,11 +306,13 @@ def _register_child(
     already-computed merge-base or to record a user-chosen boundary, and
     `warn_if_not_descendant=False` when that boundary makes the warning moot. Callers
     handle the self/cycle checks."""
-    base = fork or _merge_base(parent, child)
+    child_ref = _branch_ref(child)
+    parent_ref = _branch_ref(parent)
+    base = fork or _merge_base(parent_ref, child_ref)
     if not base:
         raise TreeError(f"No common history between '{parent}' and '{child}'.", code=4)
-    is_ancestor = git_ok("merge-base", "--is-ancestor", parent, child)
-    if warn_if_not_descendant and not is_ancestor and base != git("rev-parse", parent):
+    is_ancestor = git_ok("merge-base", "--is-ancestor", parent_ref, child_ref)
+    if warn_if_not_descendant and not is_ancestor and base != git("rev-parse", parent_ref):
         print(f"Warning: '{child}' does not appear to descend from '{parent}'.", file=sys.stderr)
     git("config", f"branch.{child}.tree-parent-branch", parent)
     _set_fork_commit(child, base)
@@ -323,14 +334,6 @@ def current_branch() -> str:
 def all_branch_names() -> list[str]:
     """All local branch names (refs/heads), in git's default ordering."""
     return git_lines("for-each-ref", "--format=%(refname:short)", "refs/heads/")
-
-
-def _is_tree_branch(name: str) -> bool:
-    """True if `name` already participates in the tree, as a tracked child (it has a
-    tree-parent) or as some branch's tree-parent (a root or interior node)."""
-    return bool(_get_tree_parent(name)) or any(
-        _get_tree_parent(b) == name for b in all_branch_names()
-    )
 
 
 def _branch_remote(branch: str) -> str:

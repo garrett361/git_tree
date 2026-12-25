@@ -47,9 +47,7 @@ Once the plan is approved:
    git tree branch <path> <name> --parent <parent>
    ```
 
-   If the parent has no worktree (e.g. a branch that exists only on the remote),
-   `git tree branch` refuses; fetch it and adopt it first with
-   `git tree branch <parent-path> <parent> --parent <parent-base>`.
+   If the parent has no worktree (e.g. a branch that exists only on the remote), `git tree branch` refuses; fetch it and give it a worktree with `git worktree add <parent-path> <parent>` first. Only run `git tree attach <parent-base> <parent>` if `<parent>` itself should stack on `<parent-base>` (skip `attach` when `<parent>` is already in the tree or should remain a root).
 
    Name `<path>` `<repo-dir-name>-<branch with each / replaced by ->`, as a sibling of the
    parent's own worktree directory.
