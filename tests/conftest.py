@@ -221,12 +221,17 @@ def _git_global_config(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return cfg
 
 
+_EDITOR_ENV_VARS = ("GIT_EDITOR", "VISUAL", "EDITOR", "GIT_SEQUENCE_EDITOR")
+
+
 @pytest.fixture(autouse=True)
 def _isolate_git_config(monkeypatch: pytest.MonkeyPatch, _git_global_config: Path) -> None:
-    """Route every test's git through the controlled global config and no system config, so
-    results don't depend on the machine's git settings."""
+    """Isolate every test's git config, editor variables, and prompts from the host environment."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(_git_global_config))
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+    for var in _EDITOR_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
 
 
 @pytest.fixture(scope="session")
@@ -236,9 +241,10 @@ def _repo_template(tmp_path_factory: pytest.TempPathFactory, _git_global_config:
     Built with the isolated global config baked into the environment so the session fixture
     doesn't depend on the function-scoped monkeypatch that `repo` uses."""
     env = {
-        **os.environ,
+        **{k: v for k, v in os.environ.items() if k not in _EDITOR_ENV_VARS},
         "GIT_CONFIG_GLOBAL": str(_git_global_config),
         "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
     }
     root = tmp_path_factory.mktemp("repo-template")
 

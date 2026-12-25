@@ -197,23 +197,26 @@ class TestPropagate:
     def test_equivalent_cherry_picked_patches_skipped(
         self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
-        """Patches cherry-picked to child (same content, different SHA) don't conflict."""
+        """Patches cherry-picked to child (same content, different SHA) are skipped cleanly."""
         repo.branch("b", parent="main")
         wt_b = repo.worktree("b", str(tmp_path / "wt-b"))
+        (wt_b / "b1.txt").write_text("b1")
+        repo.git("add", "b1.txt", cwd=wt_b)
+        repo.git("commit", "-m", "commit on b", cwd=wt_b)
 
-        # Add a commit to main
         repo.checkout("main")
         repo.commit("f1.txt", "feature", "add feature")
         main_tip = repo.git("rev-parse", "main")
 
-        # Cherry-pick it into b (same content, different SHA)
         repo.git("cherry-pick", main_tip, cwd=wt_b)
+        assert repo.git("rev-parse", "b") != main_tip
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
         cmd_propagate(_ns())
 
-        b_log = repo.git("log", "--oneline", "b")
-        assert "add feature" in b_log
+        subjects = repo.git("log", "--format=%s", "b").splitlines()
+        assert subjects == ["commit on b", "add feature", "initial commit"]
+        assert repo.git("rev-parse", "b~1") == main_tip
 
 
 class TestPropagateRerere:
