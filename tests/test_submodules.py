@@ -255,8 +255,10 @@ class TestSplitSubmoduleInit:
         """feature off main with commits f1,f2,f3, left checked out. Returns f1 and f2."""
         repo.branch("feature", parent="main")
         repo.checkout("feature")
-        c1 = repo.commit("f1.txt", "f1", "f1")
-        c2 = repo.commit("f2.txt", "f2", "f2")
+        repo.commit("f1.txt", "f1", "f1")
+        c1 = repo.head
+        repo.commit("f2.txt", "f2", "f2")
+        c2 = repo.head
         repo.commit("f3.txt", "f3", "f3")
         return c1, c2
 
@@ -405,7 +407,8 @@ class TestSplitSubmoduleInit:
         allow_file_protocol(monkeypatch)
         repo.branch("feature", parent="main")
         repo.checkout("feature")
-        c1 = repo.commit("f1.txt", "f1", "f1")  # below the submodule
+        repo.commit("f1.txt", "f1", "f1")  # below the submodule
+        c1 = repo.head
         add_submodule(repo, "mysub", tmp_path)  # committed on feature, above c1
         repo.commit("f2.txt", "f2", "f2")
         repo.git("config", "submodule.recurse", "true")
@@ -505,7 +508,8 @@ class TestWorktreeCreationInitsSubmodules:
         elif command == "split":
             repo.branch("feature", parent="main")
             repo.checkout("feature")
-            c1 = repo.commit("f1.txt", "f1", "f1")
+            repo.commit("f1.txt", "f1", "f1")
+            c1 = repo.head
             repo.commit("f2.txt", "f2", "f2")
             cmd_split(
                 cli_args(command="split", yes=True, after=c1, name="earlier", worktree=str(wt))

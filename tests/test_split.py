@@ -222,9 +222,12 @@ class TestSplitChild:
         work dir checked out on feature."""
         repo.branch("feature", parent="main")
         repo.checkout("feature")
-        c1 = repo.commit("f1.txt", "f1", "f1")
-        c2 = repo.commit("f2.txt", "f2", "f2")
-        c3 = repo.commit("f3.txt", "f3", "f3")
+        repo.commit("f1.txt", "f1", "f1")
+        c1 = repo.head
+        repo.commit("f2.txt", "f2", "f2")
+        c2 = repo.head
+        repo.commit("f3.txt", "f3", "f3")
+        c3 = repo.head
         return c1, c2, c3
 
     def test_child_leaf_split(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
@@ -349,9 +352,11 @@ class TestSplitChild:
         repo.git("branch", "base")  # root: no tree-parent
         repo.git("config", "branch.base.remote", "origin")
         repo.checkout("base")
-        a1 = repo.commit("a1.txt", "a1", "a1")
+        repo.commit("a1.txt", "a1", "a1")
+        a1 = repo.head
         repo.commit("a2.txt", "a2", "a2")
-        c_head = repo.commit("a3.txt", "a3", "a3")
+        repo.commit("a3.txt", "a3", "a3")
+        c_head = repo.head
         monkeypatch.setattr("builtins.input", _no_prompt)
 
         cmd_split(_ns(child=True, after=a1, name="base-top", no_worktree=True))
@@ -422,7 +427,8 @@ class TestSplitChild:
         c1, _c2, c3 = self._feature(repo)
         repo.git("branch", "topic", c3)
         repo.checkout("topic")
-        topic_tip = repo.commit("t.txt", "t", "t1")
+        repo.commit("t.txt", "t", "t1")
+        topic_tip = repo.head
         repo.set_parent("topic", "feature")
         repo.checkout("feature")  # free `topic` so it can get its own worktree
         wt = repo.worktree("topic", str(tmp_path / "wt-topic"))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import shlex
 import shutil
@@ -17,10 +18,8 @@ FZF_SELECT = "git_tree._prompt.fzf_select"
 a production function happens to live in."""
 
 
-def cli_args(**overrides: object) -> argparse.Namespace:
-    """A complete git-tree args namespace, every flag at its parser default, for calling `cmd_*`
-    handlers directly. Built by walking the real parser, so it stays in sync with the command
-    surface and production code never needs `getattr` fallbacks to tolerate partial fixtures."""
+@functools.cache
+def _cli_arg_defaults() -> dict[str, object]:
     from git_tree.cli import _build_parser
 
     parser = _build_parser()
@@ -43,7 +42,14 @@ def cli_args(**overrides: object) -> argparse.Namespace:
                 "both. Give the flag one default, or build that subcommand's namespace by hand."
             )
         defaults.setdefault(action.dest, action.default)
-    return argparse.Namespace(**{**defaults, **overrides})
+    return defaults
+
+
+def cli_args(**overrides: object) -> argparse.Namespace:
+    """A complete git-tree args namespace, every flag at its parser default, for calling `cmd_*`
+    handlers directly. Built by walking the real parser, so it stays in sync with the command
+    surface and production code never needs `getattr` fallbacks to tolerate partial fixtures."""
+    return argparse.Namespace(**{**_cli_arg_defaults(), **overrides})
 
 
 def _git(*args: str, cwd: Path, check: bool = True, env: dict[str, str] | None = None) -> str:
@@ -68,14 +74,13 @@ class RepoHelper:
 
     def commit(
         self, filename: str = "f.txt", content: str | None = None, message: str | None = None
-    ) -> str:
+    ) -> None:
         if content is None:
             content = filename
         (self.work / filename).parent.mkdir(parents=True, exist_ok=True)
         (self.work / filename).write_text(content)
         self.git("add", filename)
         self.git("commit", "-m", message or f"add {filename}")
-        return self.git("rev-parse", "HEAD")
 
     def branch(self, name: str, parent: str | None = None) -> None:
         self.git("branch", name)
@@ -209,9 +214,11 @@ def _git_global_config(tmp_path_factory: pytest.TempPathFactory) -> Path:
     keeping results deterministic across machines. rerere is off here; a test that needs to
     record a rerere resolution with its own git commands turns it on per-repo via
     RepoHelper.enable_rerere (repo config overrides this file)."""
+    template_dir = tmp_path_factory.mktemp("git-template")
+    (template_dir / "hooks").mkdir()
     cfg = tmp_path_factory.mktemp("gitconfig") / "config"
     cfg.write_text(
-        "[init]\n\tdefaultBranch = main\n"
+        f"[init]\n\tdefaultBranch = main\n\ttemplateDir = {template_dir}\n"
         "[user]\n\tname = Test\n\temail = test@test.com\n"
         "[rerere]\n\tenabled = false\n"
         "[commit]\n\tgpgsign = false\n"
@@ -276,7 +283,11 @@ def repo(
     shutil.copytree(_repo_template / "origin.git", origin)
     shutil.copytree(_repo_template / "work", work)
     # The cloned remote URL still points at the template's origin; repoint it at this copy.
-    _git("remote", "set-url", "origin", str(origin), cwd=work)
+    config_path = work / ".git" / "config"
+    old_url = f"\turl = {_repo_template / 'origin.git'}\n"
+    config_text = config_path.read_text()
+    assert old_url in config_text
+    config_path.write_text(config_text.replace(old_url, f"\turl = {origin}\n", 1))
 
     helper = RepoHelper(work=work, origin=origin)
     monkeypatch.chdir(work)

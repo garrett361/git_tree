@@ -232,7 +232,8 @@ class TestAttachForkCommit:
         repo.git("checkout", "-b", "b")
         repo.commit("b1.txt", "b1", "B1")
         repo.checkout("main")
-        off_line = repo.commit("m.txt", "m", "M")
+        repo.commit("m.txt", "m", "M")
+        off_line = repo.head
 
         monkeypatch.chdir(repo.worktree("b", str(tmp_path / "wt-b")))
         with pytest.raises(TreeError) as exc:
