@@ -282,6 +282,37 @@ def _rebase_branch(
     return RebaseResult(note, unpopped)
 
 
+def _require_resumable_rebase(
+    branch: str, parent: str | None, cwd: Path, resume_cmd: list[str]
+) -> str:
+    """Verify an active rebase in `cwd` is owned by git-tree and resolved, returning its onto."""
+    if parent is None:
+        raise TreeError(
+            f"Branch '{branch}' is mid-rebase but has no tree-parent; finish it with "
+            f"`git rebase --continue` in its worktree.",
+            code=4,
+        )
+    if (reason := _foreign_rebase_reason(cwd, parent)) is not None:
+        raise TreeError(
+            f"Branch '{branch}' has a rebase in progress in {cwd}: "
+            f"{_foreign_rebase_phrase(reason, parent)} (git-tree did not start it). "
+            f"Finish or `git rebase --abort` it there.",
+            code=4,
+            branches=[branch],
+        )
+    actual_onto = _active_rebase_onto(cwd)
+    assert actual_onto is not None
+    if _has_unmerged(cwd):
+        raise TreeError(
+            f"Branch '{branch}' still has unresolved conflicts in {cwd}. Resolve them and "
+            f"`git add` the files, then re-run: {shlex.join(resume_cmd)}",
+            code=4,
+            kind=ErrorKind.UNRESOLVED_CONFLICTS,
+            branches=[branch],
+        )
+    return actual_onto
+
+
 def _advance_branch(
     branch: str,
     parent: str,
@@ -304,26 +335,7 @@ def _advance_branch(
             branch, parent, fork_point, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd
         )
 
-    # RESUME: an interrupted rebase is sitting in this worktree.
-    if (reason := _foreign_rebase_reason(cwd, parent)) is not None:
-        # Not git-tree's cascade, so don't drive it to a base it was never aimed at.
-        raise TreeError(
-            f"Branch '{branch}' has a rebase in progress in {cwd}: "
-            f"{_foreign_rebase_phrase(reason, parent)} (git-tree did not start it). "
-            f"Finish or `git rebase --abort` it there.",
-            code=4,
-            branches=[branch],
-        )
-    actual_onto = _active_rebase_onto(cwd)
-    assert actual_onto is not None  # a readable base is part of the ownership test above
-    if _has_unmerged(cwd):
-        raise TreeError(
-            f"Branch '{branch}' still has unresolved conflicts in {cwd}. Resolve them and "
-            f"`git add` the files, then re-run: {shlex.join(resume_cmd)}",
-            code=4,
-            kind=ErrorKind.UNRESOLVED_CONFLICTS,
-            branches=[branch],
-        )
+    actual_onto = _require_resumable_rebase(branch, parent, cwd, resume_cmd)
     rr = _rerere_args(auto_rerere)
     git_echo(*rr, "rebase", "--continue", cwd=cwd, env={"GIT_EDITOR": "true"})
     if _has_active_rebase(cwd):

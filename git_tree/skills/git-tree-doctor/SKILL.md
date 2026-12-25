@@ -9,10 +9,7 @@ description: Diagnose and repair a broken git-tree stack, including orphaned par
 git tree --json
 ```
 
-This reports the whole forest even when the current branch is not in a tree, and it includes
-broken branches the normal display omits. Read `cycles`, `orphans`, and per branch
-`orphaned_parent`, `cyclic`, `worktree`, `dirty`, `conflicted`, `rebase_in_progress`,
-`stale_fork`.
+This reports the whole forest even when the current branch is not in a tree, and it includes broken branches the normal display omits. Read `current`, `cycles`, and per branch `orphaned_parent`, `cyclic`, `worktree`, `dirty`, `conflicted`, `rebase_in_progress`, `stale_fork`.
 
 **Report the diagnosis before changing anything.** These fixes delete worktrees and rewrite tree
 structure. Apply one at a time and re-run `git tree --json` after each, since one broken edge
@@ -30,12 +27,7 @@ record it as the fork, from the branch's own worktree:
 git tree attach <parent> --fork <sha>
 ```
 
-Confirm with the user first that the commits up to `<sha>` really are copies. Matching subjects
-are not enough; check the patches with `git cherry -v <parent> <sha> <fork>`, where `<fork>` is
-`git config branch.<branch>.tree-fork-commit` (or `git merge-base <parent> <branch>` if unset).
-Every line it prints must start with `-`. For the branch that `git tree rebase`
-is moving, `git tree rebase <target> <branch> --fork <sha>` does the same in one step. If the
-detection is wrong, re-run the refused command with `--allow-stale-fork`.
+Confirm with the user first that the commits up to `<sha>` really are copies. Matching subjects are not enough; check the patches with `git cherry -v <parent> <sha> <fork>`, where `<fork>` is the branch's `fork_commit` from `git tree --json` (its recorded `tree-fork-commit` when valid, else `git merge-base <parent> <branch>`). Every line it prints must start with `-`. For the branch that `git tree rebase` is moving, `git tree rebase <target> <branch> --fork <sha>` does the same in one step. If the detection is wrong, re-run the refused command with `--allow-stale-fork`.
 
 ## `orphaned_parent: <name>`
 

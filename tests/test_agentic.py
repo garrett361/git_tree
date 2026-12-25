@@ -25,6 +25,30 @@ def _prop_ns(**kw) -> argparse.Namespace:
     )
 
 
+_FOREST_KEYS = {"command", "ok", "current", "roots", "cycles", "branches"}
+_BRANCH_KEYS = {
+    "name",
+    "parent",
+    "children",
+    "root",
+    "remote",
+    "fork_commit",
+    "worktree",
+    "dirty",
+    "staged",
+    "modified",
+    "untracked",
+    "conflicted",
+    "rebase_in_progress",
+    "ahead",
+    "behind",
+    "pending_from_parent",
+    "stale_fork",
+    "orphaned_parent",
+    "cyclic",
+}
+
+
 class TestJson:
     def test_full_forest_with_root_status(self, repo: RepoHelper, capsys, tmp_path) -> None:
         repo.branch("feat", parent="main")
@@ -41,9 +65,17 @@ class TestJson:
         main(["--json"])
         data = json.loads(capsys.readouterr().out)
 
+        assert set(data) == _FOREST_KEYS
+        assert data["current"] == "main"
         assert data["roots"] == ["main"]
+        assert data["cycles"] == []
         by = {b["name"]: b for b in data["branches"]}
         assert set(by) == {"main", "feat", "feat2"}
+        for entry in by.values():
+            assert set(entry) == _BRANCH_KEYS
+            assert entry["orphaned_parent"] is None
+            assert entry["cyclic"] is False
+            assert entry["stale_fork"] is None
 
         # Root status must be populated, not null (the root-status regression guard).
         root = by["main"]
@@ -90,10 +122,16 @@ class TestJson:
         data = json.loads(captured.out)  # valid JSON despite the stderr warning
         assert "cycle" in captured.err
         assert any(set(c) == {"x", "y"} for c in data["cycles"])
+        assert set(data) == _FOREST_KEYS
         # Healthy tree still present; the cyclic branches now also appear, tagged, with status.
         by = {b["name"]: b for b in data["branches"]}
         assert {"main", "feat", "x", "y"} <= set(by)
+        for entry in by.values():
+            assert set(entry) == _BRANCH_KEYS
         assert by["x"]["cyclic"] is True and by["y"]["cyclic"] is True
+        assert by["x"]["orphaned_parent"] is None and by["x"]["stale_fork"] is None
+        assert by["x"]["fork_commit"] is None
+        assert by["main"]["cyclic"] is False and by["feat"]["cyclic"] is False
         assert by["x"]["worktree"] is not None and by["x"]["dirty"] is False
 
     def test_orphan_surfaced(self, repo: RepoHelper, capsys, tmp_path) -> None:
@@ -103,13 +141,83 @@ class TestJson:
 
         main(["--json"])
         data = json.loads(capsys.readouterr().out)
-        assert ["ghost", "gone"] in data["orphans"]
-        # The orphan is now also in branches[] with its worktree + a marker, so an agent
-        # repairing the tree can see its state rather than shelling out to raw git.
+        assert set(data) == _FOREST_KEYS
+        assert "orphans" not in data
+        # The orphan is in branches[] with its worktree + marker, so an agent repairing the
+        # tree can see its state without redundant top-level orphan pairs.
         ghost = next(b for b in data["branches"] if b["name"] == "ghost")
+        assert set(ghost) == _BRANCH_KEYS
         assert ghost["orphaned_parent"] == "gone"
+        assert ghost["cyclic"] is False
+        assert ghost["stale_fork"] is None
+        assert ghost["fork_commit"] is None
         assert ghost["worktree"] is not None
         assert ghost["dirty"] is False
+
+    def test_forest_current_and_effective_fork_commit(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        main(["--json"])
+        empty = json.loads(capsys.readouterr().out)
+        assert set(empty) == _FOREST_KEYS
+        assert empty["current"] == "main"
+        assert empty["roots"] == []
+        assert empty["cycles"] == []
+        assert empty["branches"] == []
+
+        base = repo.git("rev-parse", "main")
+        repo.git("branch", "legacy", "main")
+        repo.git("config", "branch.legacy.tree-parent-branch", "main")
+        repo.worktree("legacy", str(tmp_path / "wt-legacy"))
+        repo.commit("m2.txt", "m2", "advance main")
+
+        repo.git("checkout", "--detach")
+        main(["--json"])
+        data = json.loads(capsys.readouterr().out)
+        assert set(data) == _FOREST_KEYS
+        assert data["current"] is None
+        by = {b["name"]: b for b in data["branches"]}
+        assert set(by["legacy"]) == _BRANCH_KEYS
+        assert by["legacy"]["fork_commit"] == base
+        assert by["main"]["fork_commit"] is None
+
+    def test_forest_current_ignores_same_named_tag(self, repo: RepoHelper, capsys) -> None:
+        repo.git("tag", "main")
+        main(["--json"])
+        data = json.loads(capsys.readouterr().out)
+        assert set(data) == _FOREST_KEYS
+        assert data["current"] == "main"
+
+    def test_forest_fork_commit_is_null_for_disjoint_history_with_stored_fork(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        repo.branch("parent", parent="main")
+        repo.branch("hydrated", parent="parent")
+        wt_hydrated = repo.worktree("hydrated", str(tmp_path / "wt-hydrated"))
+        (wt_hydrated / "h.txt").write_text("h")
+        repo.git("add", "h.txt", cwd=wt_hydrated)
+        repo.git("commit", "-m", "h", cwd=wt_hydrated)
+        repo.branch("bare_child", parent="parent")
+
+        repo.git("checkout", "--orphan", "unrelated")
+        (repo.work / "u.txt").write_text("u")
+        repo.git("add", "u.txt")
+        repo.git("commit", "-m", "unrelated root")
+        unrelated_sha = repo.git("rev-parse", "unrelated")
+        repo.checkout("main")
+        repo.git("branch", "-f", "parent", unrelated_sha)
+        repo.git("branch", "-D", "unrelated")
+
+        assert repo.git("config", "branch.hydrated.tree-fork-commit")
+        assert repo.git("config", "branch.bare_child.tree-fork-commit")
+
+        main(["--json"])
+        data = json.loads(capsys.readouterr().out)
+        by = {b["name"]: b for b in data["branches"]}
+        assert set(by["hydrated"]) == _BRANCH_KEYS
+        assert set(by["bare_child"]) == _BRANCH_KEYS
+        assert by["hydrated"]["fork_commit"] is None
+        assert by["bare_child"]["fork_commit"] is None
 
     def test_malformed_unrelated_parent_does_not_crash(self, repo: RepoHelper, capsys) -> None:
         # A branch whose configured parent shares no history has no merge-base. --json must
@@ -477,7 +585,8 @@ class TestHelpCompleteness:
         assert "skipped" in push_help and "ancestor_not_pushed" in push_help
 
         skills_help = " ".join(subs["skills"].format_help().split())
-        assert "destinations" in skills_help and "occupied by another skill" in skills_help
+        assert "destinations" in skills_help and "not_installed" in skills_help
+        assert "occupied" in skills_help and "occupied by another skill" not in skills_help
         assert "--install" not in skills_help
 
         install_help = subs["install"].format_help()

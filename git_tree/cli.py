@@ -55,9 +55,26 @@ JSON contract (--json, accepted before or after any JSON-capable subcommand):
   Argument-parsing usage errors also emit the JSON error envelope (kind usage,
   code 2) on stdout alongside stderr text when --json appears in argv.
   `-h`/`--help` and `--version` always emit plain text, even with --json.
-  Success: {command, ok: true, ...}  (command is "tree" with no subcommand;
-           queries merge payload keys flat; mutations stay bare unless noted
-           in <cmd> -h).
+  Success: {command, ok: true, ...}  (command is "tree" with no subcommand).
+    One schema per command: state changes values, never key presence, and
+    --dry-run returns the same shape as the real run.
+    tree:      {current, roots, cycles, branches: [{name, parent, children,
+                root, remote, fork_commit, worktree, dirty, staged, modified,
+                untracked, conflicted, rebase_in_progress, ahead, behind,
+                pending_from_parent, stale_fork, orphaned_parent, cyclic}]}
+                current is the checked-out branch or null. fork_commit is the
+                effective replay boundary (stored tree-fork-commit when valid
+                and an ancestor of the branch, else merge-base(parent, branch),
+                or null when there is no parent or no common history).
+    skills:    {skills, destinations: [{skill, path, state}]}
+                state is installed, not_installed, or occupied.
+    propagate, rebase, remove:
+               {branches}  (affected branches, parents first)
+    push:      {branches, skipped: [{branch, reason}]}
+                branches are those pushed (parents first); reason is stale or
+                ancestor_not_pushed.
+    attach, branch, detach, install, rebuild, split:
+               bare {command, ok: true}
   Error: {command, ok: false, error: {kind, code, message, branches?, remedy?}}
          Conflicts add error.branch, error.worktree, error.conflicted_files
          and set error.branches. Git-tree adds `error: ` once to its own

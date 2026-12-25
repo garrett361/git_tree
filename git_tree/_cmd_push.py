@@ -38,11 +38,12 @@ def arguments(p: argparse.ArgumentParser) -> None:
     "push",
     "Push a branch + descendants",
     description="Force-push (--force-with-lease) a branch and its descendants to the tree's "
-    "single remote in topological order. Under --json, returns {skipped: [{branch, reason}]} "
-    "with reason in stale or ancestor_not_pushed.",
+    "single remote in topological order. Under --json, returns {branches, skipped: [{branch, "
+    "reason}]} (branches pushed parents first; reason in stale or ancestor_not_pushed) in both "
+    "real and --dry-run runs.",
     arguments=arguments,
 )
-def cmd_push(args: argparse.Namespace) -> dict | None:
+def cmd_push(args: argparse.Namespace) -> dict:
     if args.branch is not None:
         branch = args.branch
         # Naming a branch that doesn't exist would otherwise surface as "not a tree-branch",
@@ -87,7 +88,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
 
     _require_common_history([(b, p) for b in push_set if (p := graph.parent_of.get(b))])
 
-    stale: list[str] = []
+    stale: set[str] = set()
     ahead: dict[str, int] = {}
     new_roots: set[str] = set()
 
@@ -97,7 +98,7 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
             merge_base = git("merge-base", parent, b)
             parent_tip = git("rev-parse", parent)
             if merge_base != parent_tip:
-                stale.append(b)
+                stale.add(b)
                 continue
 
         remote_ref = f"{root_remote}/{b}"
@@ -121,6 +122,13 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
         if graph.parent_of.get(b) in blocked:
             blocked.add(b)
 
+    to_push = [b for b in push_set if b not in blocked]
+    skipped = [
+        {"branch": b, "reason": "stale" if b in stale else "ancestor_not_pushed"}
+        for b in push_set
+        if b in blocked
+    ]
+
     print(f"Pushing to {root_remote} (--force-with-lease):", file=sys.stderr)
     for b in push_set:
         if b in stale:
@@ -133,8 +141,10 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
             print(f"  '{b}'  [{ahead.get(b, 0)} ahead]", file=sys.stderr)
     print(file=sys.stderr)
 
-    if args.dry_run or not _proceed(args, "Proceed?"):
-        return
+    if args.dry_run:
+        return {"branches": to_push, "skipped": skipped}
+    if not _proceed(args, "Proceed?"):
+        return {"branches": [], "skipped": []}
 
     results: list[tuple[str, str]] = []
     failed: list[str] = []
@@ -178,14 +188,4 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
             branches=failed,
         )
 
-    # Surface what was NOT pushed. This is the one place a bare {ok:true} under-informs an
-    # agent: stale/blocked branches are silently left behind and the skip classification isn't
-    # cleanly re-derivable from a forest snapshot. (Human mode ignores the return.)
-    return {
-        "skipped": [{"branch": b, "reason": "stale"} for b in stale]
-        + [
-            {"branch": b, "reason": "ancestor_not_pushed"}
-            for b, status in results
-            if status.startswith("skipped")
-        ]
-    }
+    return {"branches": to_push, "skipped": skipped}

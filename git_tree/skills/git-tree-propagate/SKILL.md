@@ -15,10 +15,7 @@ finishes the interrupted rebase and continues the cascade.
 git tree --json
 ```
 
-`propagate <branch>` updates the **descendants** of `<branch>`, never `<branch>` itself. If a
-branch fell behind its parent, name the **parent**. Run from the child and it prints
-`No descendants to propagate to.` and exits 0, having done nothing. `pending_from_parent` shows
-which branches have work to pick up.
+On a fresh cascade, `propagate <branch>` updates only the **descendants** of `<branch>`, not `<branch>` itself; it updates `<branch>` only when resuming an interrupted rebase already in progress on `<branch>` (such as after `git tree rebase` stopped on a conflict). If a branch fell behind its parent, name the **parent**. Run on a non-mid-rebase leaf and it prints `No descendants to propagate to.` and exits 0, having done nothing. `pending_from_parent` shows which branches have work to pick up.
 
 ## 2. Run it
 
@@ -26,9 +23,7 @@ which branches have work to pick up.
 git tree propagate <branch> -y
 ```
 
-Use `--dry-run` first if the user wants a preview. Do not pass `--no-auto-rerere` unless asked.
-If the user wants to update only `<branch>` itself without cascading into its descendants, add
-`--no-descendants` (same flag on `git tree rebase`). Leave it off by default.
+Use `--dry-run` first if the user wants a preview. Do not pass `--no-auto-rerere` unless asked. Pass `--no-descendants` only when resuming `<branch>`'s own interrupted rebase without cascading into its descendants (on a branch that is not mid-rebase, it is a no-op); leave it off by default.
 
 Exit 0 finished the cascade. Exit 3 stopped on a conflict.
 

@@ -78,10 +78,11 @@ def arguments(p: argparse.ArgumentParser) -> None:
     "Rebase a branch + descendants onto new base",
     description="Reparent a branch onto a local target branch, replay its own commits there, "
     "and cascade to descendants. Reparenting is recorded before rebasing so a conflict resumes "
-    "via `git tree propagate <branch>`.",
+    "via `git tree propagate <branch>`. Under --json, returns {branches} (affected branches, "
+    "parents first) in both real and --dry-run runs.",
     arguments=arguments,
 )
-def cmd_rebase(args: argparse.Namespace) -> None:
+def cmd_rebase(args: argparse.Namespace) -> dict:
     scope = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
     if args.branch is not None:
         branch = args.branch
@@ -237,9 +238,13 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         for s in siblings:
             print(f"  '{s}'", file=sys.stderr)
 
+    affected = [branch] if args.no_descendants else [branch, *descendants]
+
     print(file=sys.stderr)
-    if args.dry_run or not _proceed(args, "Proceed?"):
-        return
+    if args.dry_run:
+        return {"branches": affected}
+    if not _proceed(args, "Proceed?"):
+        return {"branches": []}
 
     auto_rerere = not args.no_auto_rerere
 
@@ -266,3 +271,4 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         print(file=sys.stderr)
         print("Cascading to descendants...", file=sys.stderr)
         _propagate_descendants(branch, graph, auto_rerere=auto_rerere, resume_cmd=resume_cmd)
+    return {"branches": affected}

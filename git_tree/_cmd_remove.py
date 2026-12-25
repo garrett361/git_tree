@@ -44,9 +44,12 @@ def arguments(p: argparse.ArgumentParser) -> None:
 @subcommand(
     "remove",
     "Remove a subtree's worktrees and unregister its branches (keeps refs)",
+    description="Remove a subtree's worktrees and unregister its branches (keeps refs). Under "
+    "--json, returns {branches} (affected branches, parents first) in both real and --dry-run "
+    "runs.",
     arguments=arguments,
 )
-def cmd_remove(args: argparse.Namespace) -> None:
+def cmd_remove(args: argparse.Namespace) -> dict:
     """Tear down a subtree's worktrees and unregister its branches from the tree.
 
     Removes worktree directories and unsets tree config; it never deletes a branch ref, so no
@@ -188,9 +191,9 @@ def cmd_remove(args: argparse.Namespace) -> None:
             print(f"  '{b}'  ({graph.branches[b].worktree})", file=sys.stderr)
     print(file=sys.stderr)
     if args.dry_run:
-        return
+        return {"branches": subtree}
     if not _proceed(args, "Remove these worktrees and detach the branches?"):
-        return
+        return {"branches": []}
 
     # Recheck dirt and rebases across the whole subtree unless --force waived those checks.
     if not force:
@@ -226,3 +229,4 @@ def cmd_remove(args: argparse.Namespace) -> None:
         f"removed {len(targets)} worktree(s). Branch refs kept.",
         file=sys.stderr,
     )
+    return {"branches": subtree}

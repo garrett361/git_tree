@@ -28,15 +28,18 @@ class TestSkillsListing:
     def test_listing_reports_state_per_destination(self, capsys, tmp_path) -> None:
         main(["--json", "skills", "--dir", str(tmp_path)])
         before = json.loads(capsys.readouterr().out)
+        assert set(before) == {"command", "ok", "skills", "destinations"}
         assert before["command"] == "skills"
         assert before["ok"] is True
         assert set(before["skills"]) == SKILL_NAMES
-        assert {d["state"] for d in before["destinations"]} == {"not installed"}
+        assert {d["state"] for d in before["destinations"]} == {"not_installed"}
+        assert all(set(d) == {"skill", "path", "state"} for d in before["destinations"])
 
         main(["install", "skills", "--dir", str(tmp_path)])
         capsys.readouterr()
         main(["--json", "skills", "--dir", str(tmp_path)])
         after = json.loads(capsys.readouterr().out)
+        assert set(after) == {"command", "ok", "skills", "destinations"}
         assert set(after["skills"]) == SKILL_NAMES
         assert {d["state"] for d in after["destinations"]} == {"installed"}
         assert {d["skill"] for d in after["destinations"]} == SKILL_NAMES
@@ -46,9 +49,10 @@ class TestSkillsListing:
         foreign.mkdir()
         main(["--json", "skills", "--dir", str(tmp_path)])
         data = json.loads(capsys.readouterr().out)
+        assert set(data) == {"command", "ok", "skills", "destinations"}
         states = {d["skill"]: d["state"] for d in data["destinations"]}
-        assert states["git-tree-land"] == "occupied by another skill"
-        assert states["git-tree-doctor"] == "not installed"
+        assert states["git-tree-land"] == "occupied"
+        assert states["git-tree-doctor"] == "not_installed"
 
     def test_human_listing_points_to_install_skills(self, capsys, tmp_path) -> None:
         main(["skills", "--dir", str(tmp_path)])

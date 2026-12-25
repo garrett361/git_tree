@@ -13,6 +13,7 @@ from git_tree._git import (
     _color,
     _get_fork_commit,
     _has_active_rebase,
+    _merge_base,
     _worktree_status,
     git,
     git_ok,
@@ -42,6 +43,7 @@ class _JsonFields:
 
     rebase_in_progress: bool
     stale_fork: str | None
+    fork_commit: str | None
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,13 @@ def _git_status_summary(
     if not parts:
         return ""
     return "[" + "".join(parts) + "]"
+
+
+def _effective_fork_commit(branch: str, parent: str | None, stored_fork: str | None) -> str | None:
+    """Return the effective replay boundary, or None with no parent or no common history."""
+    if not parent or not _merge_base(parent, branch):
+        return None
+    return _get_fork_commit(branch, parent, stored_fork) or None
 
 
 def _pending_commit_count(parent: str, child: str, stored_fork: str | None = None) -> int:
@@ -215,9 +224,13 @@ def _subtree_lines(graph: Graph, root: str, *, show_counts: bool = False) -> lis
     ]
 
 
-def _tree_json(graph: Graph, snapshots: dict[str, BranchSnapshot] | None = None) -> dict:
-    """Full-forest machine-readable state: every branch with edges, remote, and worktree
-    status. Roots come first, then descendants (topological). See `git tree --json`."""
+def _tree_json(
+    graph: Graph,
+    snapshots: dict[str, BranchSnapshot] | None = None,
+    *,
+    current: str | None = None,
+) -> dict:
+    """Full-forest machine-readable state with a fixed key set per branch."""
     ordered: list[str] = []
     seen: set[str] = set()
     for r in roots(graph):
@@ -246,13 +259,18 @@ def _tree_json(graph: Graph, snapshots: dict[str, BranchSnapshot] | None = None)
         json_snap = snap.json if snap is not None else None
         stored_fork = info.fork_commit if info else None
         root, remote = _root_remote(graph, name)
+        fork_commit = (
+            json_snap.fork_commit
+            if json_snap is not None
+            else _effective_fork_commit(name, parent, stored_fork)
+        )
         entry: dict = {
             "name": name,
             "parent": parent,
             "children": graph.children_of.get(name, []),
             "root": root,
             "remote": remote,
-            "fork_commit": (info.fork_commit or None) if info else None,
+            "fork_commit": fork_commit,
             "worktree": str(worktree) if worktree else None,
             "dirty": None,
             "staged": None,
@@ -272,6 +290,8 @@ def _tree_json(graph: Graph, snapshots: dict[str, BranchSnapshot] | None = None)
                 else None
             ),
             "stale_fork": None,
+            "orphaned_parent": orphan_parent.get(name),
+            "cyclic": name in cyclic,
         }
         if parent:
             entry["stale_fork"] = (
@@ -296,16 +316,12 @@ def _tree_json(graph: Graph, snapshots: dict[str, BranchSnapshot] | None = None)
             ab = snap.ahead_behind if snap is not None else _ahead_behind(name, remote, worktree)
             if ab:
                 entry["ahead"], entry["behind"] = ab
-        if name in orphan_parent:
-            entry["orphaned_parent"] = orphan_parent[name]  # the configured, missing parent
-        if name in cyclic:
-            entry["cyclic"] = True  # a member of a dependency cycle (see `cycles`)
         branches.append(entry)
 
     return {
+        "current": current,
         "roots": roots(graph),
         "cycles": graph.cycles,
-        "orphans": [list(o) for o in graph.orphans],
         "branches": branches,
     }
 
@@ -331,6 +347,7 @@ def _hydrate(
                 stale_fork=(
                     _stale_fork_boundary(info.name, parent, info.fork_commit) if parent else None
                 ),
+                fork_commit=_effective_fork_commit(info.name, parent, info.fork_commit),
             )
             if include_json
             else None

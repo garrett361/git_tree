@@ -15,12 +15,10 @@ from .conftest import RepoHelper
 
 class TestSuccessEnvelope:
     def test_minimal_success(self, repo: RepoHelper, capsys) -> None:
-        # No-op propagate on a rootless main: a bare success envelope, no `data`.
+        # No-op propagate on a rootless main still follows propagate's schema.
         main(["propagate", "--json", "-y"])
         obj = json.loads(capsys.readouterr().out)
-        assert obj["command"] == "propagate"
-        assert obj["ok"] is True
-        assert "error" not in obj
+        assert obj == {"command": "propagate", "ok": True, "branches": []}
 
     def test_forest_envelope_is_backward_compatible(self, repo: RepoHelper, capsys) -> None:
         repo.branch("feat", parent="main")
@@ -252,19 +250,23 @@ class TestPushJson:
 
     def test_skipped_stale_branch_surfaced(self, repo: RepoHelper, capsys, tmp_path) -> None:
         # Advance main past child's fork so child is stale; pushing from main pushes main but
-        # skips child. A bare {ok:true} would hide that — the agent must see it in `skipped`.
+        # skips child.
         self._child_with_commit(repo, tmp_path)
         repo.commit("m2.txt", "m2", "advance main past child's fork")
         main(["push", "--json", "-y"])
         obj = json.loads(capsys.readouterr().out)
+        assert set(obj) == {"command", "ok", "branches", "skipped"}
         assert obj["ok"] is True
-        assert {"branch": "child", "reason": "stale"} in obj["skipped"]
+        assert obj["branches"] == ["main"]
+        assert obj["skipped"] == [{"branch": "child", "reason": "stale"}]
 
     def test_clean_push_reports_empty_skipped(self, repo: RepoHelper, capsys, tmp_path) -> None:
         self._child_with_commit(repo, tmp_path)
         main(["push", "--json", "-y"])
         obj = json.loads(capsys.readouterr().out)
+        assert set(obj) == {"command", "ok", "branches", "skipped"}
         assert obj["ok"] is True
+        assert obj["branches"] == ["main", "child"]
         assert obj["skipped"] == []
 
     def test_blocked_descendant_reports_ancestor_not_pushed(
@@ -285,9 +287,205 @@ class TestPushJson:
         repo.git("commit", "-m", "b commit", cwd=wt_b)
         repo.commit("m2.txt", "m2", "advance main past aaa's fork")  # aaa now stale
         main(["push", "--json", "-y"])
-        skipped = json.loads(capsys.readouterr().out)["skipped"]
-        assert {"branch": "aaa", "reason": "stale"} in skipped
-        assert {"branch": "bbb", "reason": "ancestor_not_pushed"} in skipped
+        obj = json.loads(capsys.readouterr().out)
+        assert set(obj) == {"command", "ok", "branches", "skipped"}
+        assert obj["branches"] == ["main"]
+        assert obj["skipped"] == [
+            {"branch": "aaa", "reason": "stale"},
+            {"branch": "bbb", "reason": "ancestor_not_pushed"},
+        ]
+
+
+class TestCommandSchemas:
+    def _make_chain(self, repo: RepoHelper, tmp_path):
+        repo.branch("feat", parent="main")
+        wt_feat = repo.worktree("feat", str(tmp_path / "wt-feat"))
+        (wt_feat / "f.txt").write_text("f")
+        repo.git("add", "f.txt", cwd=wt_feat)
+        repo.git("commit", "-m", "feat commit", cwd=wt_feat)
+
+        repo.git("branch", "leaf", "feat")
+        repo.set_parent("leaf", "feat")
+        wt_leaf = repo.worktree("leaf", str(tmp_path / "wt-leaf"))
+        (wt_leaf / "l.txt").write_text("l")
+        repo.git("add", "l.txt", cwd=wt_leaf)
+        repo.git("commit", "-m", "leaf commit", cwd=wt_leaf)
+        return wt_feat, wt_leaf
+
+    def test_propagate_schema_matches_in_dry_run_and_real(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        self._make_chain(repo, tmp_path)
+        repo.commit("m2.txt", "m2", "advance main")
+
+        main(["propagate", "main", "--dry-run", "--json"])
+        dry = json.loads(capsys.readouterr().out)
+        main(["propagate", "main", "-y", "--json"])
+        real = json.loads(capsys.readouterr().out)
+
+        assert dry == real == {"command": "propagate", "ok": True, "branches": ["feat", "leaf"]}
+
+        main(["propagate", "leaf", "--dry-run", "--json"])
+        noop_dry = json.loads(capsys.readouterr().out)
+        main(["propagate", "leaf", "-y", "--json"])
+        noop_real = json.loads(capsys.readouterr().out)
+        assert noop_dry == noop_real == {"command": "propagate", "ok": True, "branches": []}
+
+    def test_propagate_resume_schema_includes_stuck_branch_first(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        repo.commit("shared.txt", "base", "base")
+        wt_feat, _ = self._make_chain(repo, tmp_path)
+        (wt_feat / "shared.txt").write_text("from feat")
+        repo.git("add", "shared.txt", cwd=wt_feat)
+        repo.git("commit", "-m", "feat shared", cwd=wt_feat)
+        repo.commit("shared.txt", "from main", "main shared")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["rebase", "main", "feat", "-y", "--json"])
+        assert exc.value.code == 3
+        capsys.readouterr()
+
+        with pytest.raises(SystemExit) as exc:
+            main(["propagate", "feat", "--dry-run", "--json"])
+        assert exc.value.code == 4
+        dry_err = json.loads(capsys.readouterr().out)
+        with pytest.raises(SystemExit) as exc:
+            main(["propagate", "feat", "--json"])
+        assert exc.value.code == 4
+        real_cap = capsys.readouterr()
+        assert "Propagating from 'feat':" in real_cap.err
+        assert "'leaf'" in real_cap.err
+        real_err = json.loads(real_cap.out)
+        assert dry_err == real_err
+        assert dry_err["error"]["kind"] == "unresolved_conflicts"
+        assert dry_err["error"]["branches"] == ["feat"]
+
+        (wt_feat / "shared.txt").write_text("resolved")
+        repo.git("add", "shared.txt", cwd=wt_feat)
+
+        main(["propagate", "feat", "--no-descendants", "--dry-run", "--json"])
+        nd_dry = json.loads(capsys.readouterr().out)
+        assert nd_dry == {"command": "propagate", "ok": True, "branches": ["feat"]}
+
+        main(["propagate", "feat", "--dry-run", "--json"])
+        dry = json.loads(capsys.readouterr().out)
+        main(["propagate", "feat", "--json"])
+        real = json.loads(capsys.readouterr().out)
+        assert dry == real == {"command": "propagate", "ok": True, "branches": ["feat", "leaf"]}
+
+    def test_propagate_resume_reports_only_processed_branches_after_hook_reparent(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        repo.commit("shared.txt", "base", "base")
+        wt_feat, _ = self._make_chain(repo, tmp_path)
+        (wt_feat / "shared.txt").write_text("from feat")
+        repo.git("add", "shared.txt", cwd=wt_feat)
+        repo.git("commit", "-m", "feat shared", cwd=wt_feat)
+        repo.commit("shared.txt", "from main", "main shared")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["rebase", "main", "feat", "-y", "--json"])
+        assert exc.value.code == 3
+        capsys.readouterr()
+
+        hook = repo.work / ".git" / "hooks" / "post-rewrite"
+        hook.write_text("#!/bin/sh\ngit config branch.leaf.tree-parent-branch main\n")
+        hook.chmod(0o755)
+        leaf_before = repo.git("rev-parse", "leaf")
+
+        (wt_feat / "shared.txt").write_text("resolved")
+        repo.git("add", "shared.txt", cwd=wt_feat)
+        main(["propagate", "feat", "--json"])
+        obj = json.loads(capsys.readouterr().out)
+        assert obj == {"command": "propagate", "ok": True, "branches": ["feat"]}
+        assert repo.git("rev-parse", "leaf") == leaf_before
+
+    def test_rebase_schema_matches_in_dry_run_and_real(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        self._make_chain(repo, tmp_path)
+        repo.git("branch", "other")
+
+        main(["rebase", "other", "feat", "--dry-run", "--json"])
+        dry = json.loads(capsys.readouterr().out)
+        main(["rebase", "other", "feat", "-y", "--json"])
+        real = json.loads(capsys.readouterr().out)
+        assert dry == real == {"command": "rebase", "ok": True, "branches": ["feat", "leaf"]}
+
+        main(["rebase", "main", "feat", "--no-descendants", "--dry-run", "--json"])
+        nd_dry = json.loads(capsys.readouterr().out)
+        main(["rebase", "main", "feat", "--no-descendants", "-y", "--json"])
+        nd_real = json.loads(capsys.readouterr().out)
+        assert nd_dry == nd_real == {"command": "rebase", "ok": True, "branches": ["feat"]}
+
+    def test_push_schema_matches_in_dry_run_and_real(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        self._make_chain(repo, tmp_path)
+        repo.commit("m2.txt", "m2", "advance main so feat is stale")
+
+        main(["push", "main", "--dry-run", "--json"])
+        dry = json.loads(capsys.readouterr().out)
+        main(["push", "main", "-y", "--json"])
+        real = json.loads(capsys.readouterr().out)
+
+        assert (
+            dry
+            == real
+            == {
+                "command": "push",
+                "ok": True,
+                "branches": ["main"],
+                "skipped": [
+                    {"branch": "feat", "reason": "stale"},
+                    {"branch": "leaf", "reason": "ancestor_not_pushed"},
+                ],
+            }
+        )
+
+    def test_remove_schema_matches_in_dry_run_and_real(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        self._make_chain(repo, tmp_path)
+
+        main(["remove", "feat", "--dry-run", "--json"])
+        dry = json.loads(capsys.readouterr().out)
+        main(["remove", "feat", "-y", "--json"])
+        real = json.loads(capsys.readouterr().out)
+
+        assert dry == real == {"command": "remove", "ok": True, "branches": ["feat", "leaf"]}
+
+    def test_non_cascading_mutations_stay_bare(
+        self, repo: RepoHelper, capsys, monkeypatch, tmp_path
+    ) -> None:
+        wt_child = tmp_path / "wt-child"
+        main(["branch", str(wt_child), "child", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "branch", "ok": True}
+
+        main(["rebuild", "child", "-y", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "rebuild", "ok": True}
+
+        (wt_child / "c1.txt").write_text("1")
+        repo.git("add", "c1.txt", cwd=wt_child)
+        repo.git("commit", "-m", "c1", cwd=wt_child)
+        c1 = repo.git("rev-parse", "HEAD", cwd=wt_child)
+        (wt_child / "c2.txt").write_text("2")
+        repo.git("add", "c2.txt", cwd=wt_child)
+        repo.git("commit", "-m", "c2", cwd=wt_child)
+
+        monkeypatch.chdir(wt_child)
+        main(["split", "--after", c1, "--name", "child-base", "--no-worktree", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "split", "ok": True}
+
+        main(["detach", "-y", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "detach", "ok": True}
+
+        main(["attach", "child-base", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "attach", "ok": True}
+
+        main(["install", "skills", "--dir", str(tmp_path / "skills"), "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "install", "ok": True}
 
 
 class TestUsageJsonEnvelope:

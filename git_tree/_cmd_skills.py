@@ -28,8 +28,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
     "skills",
     "List bundled agent skills and their install state",
     description="List bundled agent skills and their install state. Under --json, returns "
-    "{skills, destinations: [{skill, path, state}]} (state: installed, occupied by another skill, "
-    "or not installed).",
+    "{skills, destinations: [{skill, path, state}]} (state: installed, not_installed, or "
+    "occupied).",
     arguments=arguments,
 )
 def cmd_skills(args: argparse.Namespace) -> dict:
@@ -50,9 +50,9 @@ def _list_skills(args: argparse.Namespace) -> dict:
             if _is_git_tree_skill(dest, skill):
                 state = "installed"
             elif dest.is_symlink() or dest.exists():
-                state = "occupied by another skill"
+                state = "occupied"
             else:
-                state = "not installed"
+                state = "not_installed"
             destinations.append({"skill": skill.name, "path": str(dest), "state": state})
     if not args.json:
         print("Bundled skills:")

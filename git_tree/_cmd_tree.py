@@ -16,14 +16,13 @@ if TYPE_CHECKING:
 def cmd_tree(args: argparse.Namespace) -> dict | None:
     graph = discover()
     warn_graph_diagnostics(graph)
+    current = git("branch", "--show-current", check=False) or None
     if args.json:
         snapshots = _hydrate(graph, list(graph.branches), include_json=True)
         # Always the full forest, regardless of current branch or --all: an agent querying
         # state usually isn't "on" a tree branch, and JSON has no clutter cost. Returned (not
         # printed) so main() wraps it in the envelope and writes it to the real stdout.
-        return _tree_json(graph, snapshots=snapshots)
-    raw = git("rev-parse", "--abbrev-ref", "HEAD", check=False)
-    current = None if (not raw or raw == "HEAD") else raw
+        return _tree_json(graph, snapshots=snapshots, current=current)
 
     all_roots = roots(graph)
     if args.all:
