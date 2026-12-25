@@ -86,24 +86,15 @@ git worktree add <path> <branch>
 
 ## `These branches have corrupted submodule state`
 
-A submodule's `.git` pointer no longer resolves. `propagate` and `rebase` refuse before touching
-anything, because `git status` itself crashes in this state.
+A submodule's `.git` pointer no longer resolves. `propagate` and `rebase` refuse because `git status` can fail in this state. `rebuild` also refuses without `--force` whenever it cannot verify the worktree or any submodule is clean, including when it cannot read `.gitmodules`.
+
+Inspect the worktree and its submodules with the user. Save any needed files elsewhere, including ignored files and files in uninitialized submodule directories. Confirm the user wants to discard all remaining work and any rebase in progress. Run from outside the target worktree.
 
 ```sh
-git tree rebuild <branch> -y
+git tree rebuild <branch> --force
 ```
 
-This deletes and recreates the worktree from the branch tip, keeping the branch ref and tree
-config, then re-initializes submodules. **Uncommitted work in that worktree is lost**, so it
-refuses rather than delete something it cannot account for. It refuses when the worktree is
-dirty, when a submodule holds uncommitted content (including a populated directory that was
-never initialized, or a `.gitmodules` it cannot parse), when a rebase is in progress, and when
-it cannot read the worktree at all.
-
-Each refusal names what it found. Treat it as a question for the user, not an obstacle: look in
-the named path, rescue anything they want, and only then re-run with `--force`, which destroys
-exactly what the refusal described. It also refuses if your shell is inside the target worktree,
-so `cd` out first.
+This deletes the entire worktree, recreates it from the branch tip, and initializes submodules. The branch ref and tree config survive.
 
 `rebuild` and `remove` always refuse the main worktree, even with `--force`. Check out another branch there first. To use `rebuild`, the target branch needs a linked worktree.
 

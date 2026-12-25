@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,12 +12,11 @@ from git_tree._git import (
     _has_active_rebase_safe,
     _init_submodules,
     _worktree_entries,
-    _worktree_status,
     git_echo_ok,
     git_ok,
 )
 from git_tree._graph import discover, warn_graph_diagnostics
-from git_tree._guards import _refuse_main_worktree, _remove_blocking_dirt
+from git_tree._guards import _refuse_main_worktree, inspect_worktree_hazards
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -130,42 +128,17 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
             code=4,
         )
 
-    # Same gate `remove` uses, not a bare `git status`: that misses submodule dirt whenever
-    # .gitmodules carries `ignore = all`, and misses a populated-but-uninitialized submodule
-    # directory entirely. Both are real content, and rebuild deletes the worktree.
-    #
-    # Read the worktree's own state first, with submodules excluded so a corrupted one cannot
-    # make this fail. It answers two questions. If it cannot run at all, nothing here is
-    # inspectable, so refuse rather than delete blind. If the fuller gate below then fails, that
-    # failure is the submodule corruption rebuild exists to repair, so fall back to this answer
-    # instead of refusing: demanding --force there would demand it for rebuild's whole purpose.
-    own_dirt: bool | None = None
-    try:
-        own_dirt = _worktree_status(
-            wt_path, ignore_submodules="all", untracked_files="normal"
-        ).dirty
-    except subprocess.CalledProcessError as err:
+    hazards = inspect_worktree_hazards(wt_path)
+    if hazards.findings:
         if not force:
             raise TreeError(
-                f"Could not read {wt_path} at all (git status failed there), so git-tree cannot "
-                f"tell whether it holds uncommitted work.\nRescue anything you need from that "
-                f"directory, then re-run with --force.",
+                f"Cannot rebuild {target} at {wt_path}:\n{hazards.description}\n"
+                "Save any work first. Pass --force to rebuild anyway.",
                 code=4,
-            ) from err
-    try:
-        blocked = _remove_blocking_dirt(wt_path)
-    except subprocess.CalledProcessError:
+            )
         print(
-            f"Warning: could not inspect submodules under {wt_path}; "
-            f"checking the worktree itself only.",
+            f"Warning: --force will delete {wt_path} and any unsaved work.\n{hazards.description}",
             file=sys.stderr,
-        )
-        blocked = bool(own_dirt)
-    if blocked and not force:
-        raise TreeError(
-            f"{target} has uncommitted changes in {wt_path} (possibly inside a submodule).\n"
-            f"Pass --force to rebuild anyway (uncommitted work will be lost).",
-            code=4,
         )
 
     # The branch's committed .gitmodules is the reliable signal: the (possibly corrupted)
@@ -181,6 +154,14 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     if not _proceed(args, "Proceed?"):
         return
 
+    if not force:
+        late = inspect_worktree_hazards(wt_path)
+        if late.findings:
+            raise TreeError(
+                f"Cannot rebuild {target} after confirmation:\n{late.description}", code=4
+            )
+        if _has_active_rebase_safe(wt_path):
+            raise TreeError(f"{target} has a rebase in progress in {wt_path}.", code=4)
     _force_remove_worktree(wt_path, target)
     if not git_echo_ok("worktree", "add", str(wt_path), target):
         raise TreeError(f"Failed to recreate worktree at {wt_path}.")

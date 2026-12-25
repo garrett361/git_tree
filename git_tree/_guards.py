@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import shlex
+import subprocess
 import sys
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
@@ -18,9 +21,9 @@ from git_tree._git import (
     _is_git_tree_rebase,
     _merge_base,
     _pending_sequencer_op,
-    _run,
     _submodule_paths,
     _worktree_status,
+    git,
     git_lines,
 )
 from git_tree._graph import _stale_fork_boundary
@@ -28,6 +31,7 @@ from git_tree._graph import _stale_fork_boundary
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from git_tree._git import WorktreeStatus
     from git_tree._graph import Graph
 
 
@@ -42,43 +46,76 @@ def _refuse_main_worktree(branches: list[str], graph: Graph) -> None:
             )
 
 
-def _remove_blocking_dirt(wt: Path) -> bool:
-    """True if worktree `wt` — or any submodule at any depth — has uncommitted work that a
-    force-removal (`shutil.rmtree`) would irreversibly delete.
+class DirtKind(StrEnum):
+    DIRTY = "uncommitted changes"
+    BAD_GITMODULES = "unreadable .gitmodules"
+    UNREADABLE_SUBMODULE = "cannot inspect submodule"
+    STATUS_FAILED = "cannot verify git status"
 
-    Force-removal bypasses git's own dirty/submodule refusals, so this is the sole backstop
-    and is deliberately conservative: `--ignore-submodules=none` overrides any submodule-ignore
-    config, and `--untracked-files=normal` overrides `status.showUntrackedFiles`, which is a
-    common large-repo perf setting that would otherwise hide the files this protects;
-    `foreach --recursive` reaches every depth; a populated-but-uninitialized submodule
-    (which `foreach` skips) and an inner `git status` that errors both count as "cannot prove
-    clean". `--quiet` drops foreach's translated "Entering '<path>'" banner so any remaining
-    stdout is real dirt.
-    """
-    if _worktree_status(wt, ignore_submodules="none", untracked_files="normal").dirty:
-        return True
+
+@dataclass(frozen=True)
+class DirtFinding:
+    kind: DirtKind
+    detail: str
+
+
+@dataclass(frozen=True)
+class WorktreeHazards:
+    status: WorktreeStatus | None
+    findings: tuple[DirtFinding, ...]
+
+    @property
+    def description(self) -> str:
+        return "\n".join(f"{item.kind}: {item.detail}" for item in self.findings)
+
+
+def inspect_worktree_hazards(wt: Path) -> WorktreeHazards:
+    """Inspect each checkout, including gitlinks skipped by git submodule foreach."""
+    findings: list[DirtFinding] = []
     try:
-        subs = _submodule_paths(wt)
-    except TreeError:
-        return True  # unreadable .gitmodules: cannot prove there is no submodule work to lose
-    for sub in subs:
-        d = wt / sub
-        try:
-            if not (d / ".git").exists() and d.is_dir() and any(d.iterdir()):
-                return True
-        except OSError:
-            return True  # can't inspect it, so can't prove it clean
-    proc = _run(
-        "git",
-        "submodule",
-        "--quiet",
-        "foreach",
-        "--recursive",
-        "git status --porcelain --ignore-submodules=none --untracked-files=normal",
-        cwd=wt,
-        check=False,
-    )
-    return proc.returncode != 0 or bool(proc.stdout.strip())
+        _submodule_paths(wt)
+    except (TreeError, OSError, ValueError) as err:
+        findings.append(DirtFinding(DirtKind.BAD_GITMODULES, str(err)))
+
+    status = None
+    try:
+        entries = git("ls-files", "--stage", "-v", "-z", cwd=wt)
+        for entry in entries.split("\0"):
+            if not entry:
+                continue
+            meta, _, path = entry.partition("\t")
+            tag, mode, *_ = meta.split()
+            skipped_on_disk = tag == "S" and ((wt / path).exists() or (wt / path).is_symlink())
+            if tag.islower() or skipped_on_disk:
+                flag = "assume-unchanged" if tag.islower() else "skip-worktree"
+                findings.append(DirtFinding(DirtKind.STATUS_FAILED, f"{wt / path} ({flag})"))
+            if mode != "160000":
+                continue
+            sub = wt / path
+            try:
+                if sub.is_symlink() or not _check_submodule_health(wt, path):
+                    findings.append(DirtFinding(DirtKind.UNREADABLE_SUBMODULE, str(sub)))
+                elif (sub / ".git").exists():
+                    findings.extend(inspect_worktree_hazards(sub).findings)
+                elif sub.is_dir() and any(sub.iterdir()):
+                    findings.append(DirtFinding(DirtKind.DIRTY, f"uninitialized submodule {sub}"))
+            except (OSError, ValueError, RuntimeError) as err:
+                findings.append(DirtFinding(DirtKind.UNREADABLE_SUBMODULE, f"{sub}: {err}"))
+
+        unreadable_submodule = any(f.kind is DirtKind.UNREADABLE_SUBMODULE for f in findings)
+        status = _worktree_status(
+            wt,
+            ignore_submodules="all" if unreadable_submodule else "none",
+            untracked_files="normal",
+            fail_on_warning=True,
+        )
+        if status.dirty:
+            findings.append(DirtFinding(DirtKind.DIRTY, str(wt)))
+    except (subprocess.CalledProcessError, OSError, ValueError, TreeError) as err:
+        detail = err.stderr if isinstance(err, subprocess.CalledProcessError) else None
+        detail = detail.strip() if detail else str(err)
+        findings.append(DirtFinding(DirtKind.STATUS_FAILED, f"{wt}: {detail}"))
+    return WorktreeHazards(status, tuple(findings))
 
 
 def _require_worktrees(branches: list[str], graph: Graph) -> None:

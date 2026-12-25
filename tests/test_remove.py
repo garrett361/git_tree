@@ -393,3 +393,32 @@ class TestRemoveUntrackedConfig:
             cmd_remove(_ns(branch="A", yes=True))
         assert exc.value.code == 4
         assert (wt / "notes.txt").read_text() == "UNTRACKED WORK"
+
+
+@pytest.mark.parametrize("pointer", [b"garbage\n", b"gitdir: /bad-\xff\n"])
+def test_broken_descendant_preview(repo, capsys, pointer):
+    repo.branch("A", parent="main")
+    repo.branch("B", parent="A")
+    parent = repo.worktree("A")
+    child = repo.worktree("B")
+    (child / ".git").write_bytes(pointer)
+    (child / "notes").write_text("unsaved")
+    refs = repo.git("show-ref")
+
+    with pytest.raises(SystemExit) as exc:
+        main(["remove", "A", "-y"])
+
+    assert exc.value.code == 4
+    assert "cannot verify git status" in capsys.readouterr().err
+    assert (child / "notes").read_text() == "unsaved"
+    assert parent.exists()
+    assert discover().parent_of == {"A": "main", "B": "A"}
+
+    main(["remove", "A", "--force", "-y"])
+
+    preview = capsys.readouterr().err.split("+ git worktree remove")[0]
+    assert "Warning: --force" in preview and str(child) in preview
+    assert "cannot verify git status" in preview
+    assert not parent.exists() and not child.exists()
+    assert not discover().parent_of
+    assert repo.git("show-ref") == refs

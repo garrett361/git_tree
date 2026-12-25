@@ -459,9 +459,8 @@ class TestHelpCompleteness:
 
         remove_force = next(a for a in subs["remove"]._actions if "--force" in a.option_strings)
         assert remove_force.help
-        for term in ("uncommitted", "submodule", "rebase"):
+        for term in ("uncommitted", "submodule", "rebase", "inspect"):
             assert term in remove_force.help.lower()
-        assert "inspect" not in remove_force.help.lower()
 
         rebuild_force = next(a for a in subs["rebuild"]._actions if "--force" in a.option_strings)
         assert rebuild_force.help

@@ -154,7 +154,11 @@ class WorktreeStatus:
 
 
 def _worktree_status(
-    wt: Path, *, ignore_submodules: str | None = None, untracked_files: str | None = None
+    wt: Path,
+    *,
+    ignore_submodules: str | None = None,
+    untracked_files: str | None = None,
+    fail_on_warning: bool = False,
 ) -> WorktreeStatus:
     """Run `git status --porcelain` once and tally its XY codes.
 
@@ -168,11 +172,14 @@ def _worktree_status(
     extra = [f"--ignore-submodules={ignore_submodules}"] if ignore_submodules is not None else []
     if untracked_files is not None:
         extra.append(f"--untracked-files={untracked_files}")
-    out = git("status", "--porcelain", *extra, cwd=wt)
+    proc = _run("git", "status", "--porcelain", *extra, cwd=wt)
+    if fail_on_warning and proc.stderr:
+        raise TreeError(proc.stderr.strip(), code=4)
+    out = proc.stdout.rstrip("\n")
     staged = modified = untracked = conflicted = 0
-    for line in out.splitlines():
+    for line in out.split("\n") if out else ():
         xy = line[:2]
-        x, y = xy[0], xy[1]
+        x, y = xy
         if _is_conflict(xy):
             conflicted += 1
         elif x in "MADRCT":  # include T (type-change), e.g. file <-> symlink
@@ -401,7 +408,7 @@ def _has_active_rebase_safe(cwd: Path) -> bool:
     """
     try:
         return _has_active_rebase(cwd)
-    except (subprocess.CalledProcessError, OSError):
+    except (subprocess.CalledProcessError, OSError, UnicodeError):
         return False
 
 
@@ -530,11 +537,14 @@ def _stash_push_if_created(cwd: Path) -> str | None:
 def _submodule_paths(worktree: Path) -> list[str]:
     """Parse .gitmodules in a worktree, returning submodule paths that exist on disk."""
     gitmodules = worktree / ".gitmodules"
-    if not gitmodules.exists():
-        return []
     cfg = configparser.ConfigParser(interpolation=None)
     try:
-        cfg.read(str(gitmodules))
+        if gitmodules.is_symlink() or (gitmodules.exists() and not gitmodules.is_file()):
+            raise TreeError(f"Expected a regular file at {gitmodules}", code=4)
+        with gitmodules.open(encoding="utf-8") as stream:
+            cfg.read_file(stream)
+    except FileNotFoundError:
+        return []
     except (configparser.Error, UnicodeDecodeError, OSError) as err:
         # git accepts things configparser rejects, a repeated `[submodule "x"]` section among
         # them, and this escaping uncaught would mean a traceback and no JSON envelope. Callers
@@ -560,10 +570,12 @@ def _check_submodule_health(worktree: Path, submodule_path: str) -> bool:
         return True  # Uninitialized — benign, not corrupted
     if dot_git.is_dir():
         return (dot_git / "HEAD").exists()
+    if not dot_git.is_file():
+        return False
     # It's a file containing a gitdir: pointer
     try:
-        content = dot_git.read_text().strip()
-    except OSError:
+        content = dot_git.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
         return False
     if not content.startswith("gitdir: "):
         return False

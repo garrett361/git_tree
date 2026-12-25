@@ -8,6 +8,7 @@ from git_tree._cmd_rebuild import cmd_rebuild
 from git_tree._errors import TreeError
 from git_tree._git import _has_active_rebase
 from git_tree._graph import discover
+from git_tree.cli import main
 
 from .conftest import RepoHelper, add_submodule, allow_file_protocol, cli_args, stopped_rebase
 
@@ -35,6 +36,26 @@ class TestRebuildMidRebase:
         assert "Rebuilding discards it" in exc.value.message
         assert _has_active_rebase(wt)
         assert "A" in discover().parent_of
+
+    def test_refuses_rebase_started_during_confirmation(self, repo, monkeypatch, capsys):
+        repo.branch("A", parent="main")
+        wt = repo.worktree("A")
+        (wt / "init.txt").write_text("work on A")
+        repo.git("commit", "-am", "edit on A", cwd=wt)
+
+        def start_rebase(_):
+            repo.rebase_interactive(wt, "main", "edit")
+            assert repo.git("status", "--porcelain", cwd=wt) == ""
+            return "y"
+
+        monkeypatch.setattr("builtins.input", start_rebase)
+        with pytest.raises(SystemExit) as exc:
+            main(["rebuild", "A"])
+
+        assert exc.value.code == 4
+        assert "rebase in progress" in capsys.readouterr().err
+        assert _has_active_rebase(wt)
+        assert (wt / "init.txt").read_text() == "work on A"
 
     def test_force_discards_it(self, repo: RepoHelper, tmp_path) -> None:
         wt = stopped_rebase(repo, tmp_path)

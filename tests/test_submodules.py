@@ -46,7 +46,7 @@ class TestRebuild:
 
         corrupt_submodule(wt, "mysub")
 
-        cmd_rebuild(self._ns("child"))
+        cmd_rebuild(self._ns("child", force=True))
         assert wt.exists()
         assert (wt / "mysub" / ".git").exists()
         captured = capsys.readouterr()
@@ -159,7 +159,10 @@ class TestRemoveSubmodule:
         assert exc.value.code == 4
         assert wt.exists()
 
-    def test_dirty_nested_submodule_refuses(self, repo, tmp_path, monkeypatch) -> None:
+    @pytest.mark.parametrize("deinitialized", [False, True])
+    def test_dirty_nested_submodule_refuses(
+        self, repo, tmp_path, monkeypatch, deinitialized
+    ) -> None:
         allow_file_protocol(monkeypatch)
         # A submodule (mysub) that itself contains a submodule (deep).
         deep = tmp_path / "sub-deep"
@@ -180,10 +183,12 @@ class TestRemoveSubmodule:
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
         assert (wt / "mysub" / "deep" / ".git").exists()
 
+        if deinitialized:
+            _git("submodule", "deinit", "deep", cwd=wt / "mysub")
         (wt / "mysub" / "deep" / "dirty.txt").write_text("uncommitted deep work")
 
         with pytest.raises(TreeError) as exc:
-            cmd_remove(self._ns(force=False))  # foreach --recursive reaches the nested submodule
+            cmd_remove(self._ns(force=False))
         assert exc.value.code == 4
         assert wt.exists()
 
@@ -961,22 +966,7 @@ class TestUnparseableGitmodules:
         assert err.count("Warning: skipping submodule health check for child:") == 1
         assert str(wt / ".gitmodules") in err
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="_remove_blocking_dirt returns one bool for four situations (real dirt, unreadable "
-        ".gitmodules, an uninspectable submodule directory, a failed foreach), so cmd_remove and "
-        "cmd_rebuild describe all four as uncommitted changes and tell the user to --force away "
-        "work that does not exist. Fix: return a reason instead, a StrEnum kind plus git's own "
-        "text as detail, and word the refusal per kind at each call site. Doing this also fixes "
-        "test_force_removes_a_worktree_with_a_corrupted_submodule, since the gate stops raising.",
-    )
     def test_refusal_names_the_real_cause(self, repo: RepoHelper, tmp_path) -> None:
-        """Failing closed is right; describing it as dirt is not.
-
-        The parse error is swallowed by `_remove_blocking_dirt` and never reaches stderr or the
-        envelope. An agent reading the message is told to re-run with `--force` "to discard
-        uncommitted work" that does not exist.
-        """
         self._repo_with_bad_gitmodules(repo, tmp_path)
         with pytest.raises(TreeError) as exc:
             cmd_remove(cli_args(branch="child", yes=True))
@@ -986,25 +976,9 @@ class TestUnparseableGitmodules:
 
 
 class TestRemoveForceOnCorruptedSubmodule:
-    @pytest.mark.xfail(
-        strict=True,
-        reason="cmd_remove runs _remove_blocking_dirt even when force is already true, only to "
-        "build a warning banner, and its `git status --ignore-submodules=none` exits 128 on a "
-        "dangling submodule pointer. The uncaught CalledProcessError means --force cannot remove "
-        "the worktree it exists for, leaving `rm -rf` plus a manual prune as the only way out. "
-        "Fix: make the gate total so it reports 'cannot prove clean' rather than raising, per "
-        "test_refusal_names_the_real_cause; guarding the call with `if not force` would work but "
-        "loses the banner.",
-    )
     def test_force_removes_a_worktree_with_a_corrupted_submodule(
         self, repo_with_submodule: RepoHelper, tmp_path
     ) -> None:
-        """`--force` is the escape hatch, and it cannot open on the case that needs it most.
-
-        `_remove_blocking_dirt` runs `git status --ignore-submodules=none`, which exits 128 when a
-        submodule's `.git` pointer dangles. Nothing catches that, so both plain and `--force`
-        removal die with a raw git failure and the only way out is `rm -rf` plus a manual prune.
-        """
         repo_with_submodule.branch("child", parent="main")
         wt = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
@@ -1014,3 +988,146 @@ class TestRemoveForceOnCorruptedSubmodule:
 
         assert not wt.exists()
         assert "child" not in discover().parent_of
+
+
+@pytest.mark.parametrize("command", ["remove", "rebuild"])
+@pytest.mark.parametrize(
+    ("case", "cause"),
+    [
+        ("dirty", "uncommitted changes"),
+        ("deinitialized", "uninitialized submodule"),
+        ("dangling", "cannot inspect submodule"),
+        ("invalid-utf8", "cannot inspect submodule"),
+        ("unreadable", "unreadable .gitmodules"),
+        ("status", "cannot verify git status"),
+        ("assume-unchanged", "assume-unchanged"),
+        ("skip-worktree", "skip-worktree"),
+    ],
+)
+def test_worktree_hazards(repo_with_submodule, command, case, cause, capsys, monkeypatch):
+    repo = repo_with_submodule
+    repo.branch("child", parent="main")
+    wt = repo.worktree("child")
+    sub = wt / "mysub"
+    precious = sub / "notes.txt"
+    if case in ("dangling", "invalid-utf8"):
+        _git("submodule", "update", "--init", cwd=wt)
+        precious = sub / "readme.txt"
+        if case == "dangling":
+            corrupt_submodule(wt, "mysub")
+        else:
+            (sub / ".git").write_bytes(b"gitdir: /bad-\xff\n")
+        assert not _check_submodule_health(wt, "mysub")
+    elif case == "unreadable":
+        if os.geteuid() == 0:
+            pytest.skip("root ignores file permissions")
+        repo.git("update-index", "--assume-unchanged", ".gitmodules", cwd=wt)
+        (wt / ".gitmodules").chmod(0)
+    elif case in ("assume-unchanged", "skip-worktree"):
+        precious = wt / "init.txt"
+        repo.git("update-index", f"--{case}", precious.name, cwd=wt)
+    elif case in ("dirty", "status"):
+        precious = wt / "notes.txt"
+        if case == "status":
+            repo.git("config", "status.relativePaths", "invalid")
+    precious.write_text("unsaved")
+    refs = repo.git("show-ref")
+    worktrees = repo.git("worktree", "list", "--porcelain")
+
+    with pytest.raises(SystemExit) as exc:
+        main([command, "child", "--json", "-y"])
+
+    assert exc.value.code == 4
+    refusal = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert cause in refusal and "--force" in refusal
+    assert str(wt) in refusal
+    assert precious.read_text() == "unsaved"
+    assert repo.git("worktree", "list", "--porcelain") == worktrees
+    assert discover().parent_of == {"child": "main"}
+    assert repo.git("show-ref") == refs
+
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    main([command, "child", "--force"])
+
+    warning, execution = capsys.readouterr().err.split("[y/N]")
+    assert "git worktree remove" in execution
+    assert "Warning: --force will" in warning
+    assert cause in warning and str(wt) in warning
+    assert repo.git("show-ref") == refs
+    if command == "remove":
+        assert not wt.exists()
+        assert "child" not in discover().parent_of
+    else:
+        assert discover().parent_of == {"child": "main"}
+        assert repo.git("rev-parse", "HEAD", cwd=wt) == repo.git("rev-parse", "child")
+        assert (sub / "readme.txt").read_text() == "sub content"
+        assert (wt / "init.txt").read_text() == (repo.work / "init.txt").read_text()
+        assert not (wt / "notes.txt").exists()
+        assert not (sub / "notes.txt").exists()
+
+
+@pytest.mark.parametrize("command", ["remove", "rebuild"])
+def test_submodule_work_created_during_confirmation(
+    repo_with_submodule, command, monkeypatch, capsys
+):
+    repo = repo_with_submodule
+    repo.branch("child", parent="main")
+    wt = repo.worktree("child")
+    notes = wt / "mysub" / "notes.txt"
+
+    def save_notes(_):
+        notes.write_text("unsaved")
+        return "y"
+
+    monkeypatch.setattr("builtins.input", save_notes)
+    with pytest.raises(SystemExit) as exc:
+        main([command, "child"])
+
+    assert exc.value.code == 4
+    assert "uninitialized submodule" in capsys.readouterr().err
+    assert notes.read_text() == "unsaved"
+    assert discover().parent_of == {"child": "main"}
+
+
+@pytest.mark.parametrize("command", ["remove", "rebuild"])
+def test_force_warns_about_changed_gitlink_despite_assume_unchanged(
+    repo_with_submodule, tmp_path, command, capsys
+):
+    repo = repo_with_submodule
+    add_submodule(repo, "second", tmp_path)
+    repo.branch("child", parent="main")
+    wt = repo.worktree("child")
+    repo.git("submodule", "update", "--init", cwd=wt)
+    repo.git("update-index", "--assume-unchanged", "init.txt", cwd=wt)
+    second = wt / "second"
+    (second / "readme.txt").write_text("new version")
+    repo.git("commit", "-am", "advance second", cwd=second)
+    assert repo.git("status", "--porcelain", cwd=second) == ""
+    assert repo.git("status", "--porcelain", cwd=wt) == "M second"
+
+    main([command, "child", "--force", "-y"])
+
+    warning, _ = capsys.readouterr().err.split("+ git worktree remove", 1)
+    assert "init.txt (assume-unchanged)" in warning
+    assert f"uncommitted changes: {wt}" in warning
+
+
+@pytest.mark.parametrize("command", ["remove", "rebuild"])
+def test_dangling_skip_worktree_symlink_requires_force(repo, command, capsys):
+    repo.branch("child", parent="main")
+    wt = repo.worktree("child")
+    link = wt / "init.txt"
+    repo.git("update-index", "--skip-worktree", link.name, cwd=wt)
+    link.unlink()
+    link.symlink_to("missing")
+
+    with pytest.raises(SystemExit) as exc:
+        main([command, "child", "-y"])
+
+    assert exc.value.code == 4
+    assert "init.txt (skip-worktree)" in capsys.readouterr().err
+    assert link.readlink() == Path("missing")
+
+    main([command, "child", "--force", "-y"])
+    assert "init.txt (skip-worktree)" in capsys.readouterr().err
+    assert not link.is_symlink()

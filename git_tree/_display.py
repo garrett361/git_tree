@@ -165,7 +165,11 @@ def _format_subtree(
         annotation = ""
         if info and info.worktree:
             wt = str(info.worktree).replace(str(Path.home()), "~")
-            status = _git_status_summary(child, info, remote, snap, stream=stream)
+            status = (
+                "[status unavailable]"
+                if snapshots is not None and snap is None
+                else _git_status_summary(child, info, remote, snap, stream=stream)
+            )
             status_part = f"  {status}" if status else ""
             annotation = f"  {wt}{status_part}"
         elif info:

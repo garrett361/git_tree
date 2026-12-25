@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from git_tree._display import format_tree
+from git_tree._display import BranchSnapshot, _ahead_behind, format_tree
 from git_tree._errors import TreeError
 from git_tree._git import (
     _force_remove_worktree,
@@ -14,8 +14,8 @@ from git_tree._git import (
     _unset_tree_config,
     current_branch,
 )
-from git_tree._graph import discover, warn_graph_diagnostics
-from git_tree._guards import _refuse_main_worktree, _remove_blocking_dirt
+from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
+from git_tree._guards import _refuse_main_worktree, inspect_worktree_hazards
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -34,8 +34,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--force",
         action="store_true",
-        help="Remove even if a worktree or its submodules have uncommitted changes or a rebase "
-        "is in progress. Never remove a subtree containing the main worktree",
+        help="Remove even if a worktree or its submodules have uncommitted changes, a rebase "
+        "is in progress, or inspection fails. Never remove a subtree containing the main worktree",
     )
 
 
@@ -142,40 +142,34 @@ def cmd_remove(args: argparse.Namespace) -> None:
     # Safety gate (all-or-nothing): worktrees are force-removed, so uncommitted work (in the
     # worktree OR any submodule at any depth) is at risk. Refuse unless --force. Branch refs are
     # kept, so committed work is never at risk.
-    dirty = [
-        b
-        for b in subtree
-        if (info := graph.branches.get(b))
-        and info.worktree
-        and _remove_blocking_dirt(info.worktree)
-    ]
-    if dirty and not force:
-        lines = [
-            "Refusing to remove: these worktrees have uncommitted changes "
-            "(possibly inside a submodule):"
-        ]
-        lines += [f"  {b}  ({graph.branches[b].worktree})" for b in dirty]
-        lines.append(
-            "\nCommit, stash, or discard them, or re-run with --force to remove anyway. "
-            "Nothing was removed."
-        )
-        raise TreeError("\n".join(lines), code=4, branches=dirty)
+    hazards = {b: inspect_worktree_hazards(wt) for b in subtree if (wt := graph.worktree_of.get(b))}
+    blocked = [b for b, facts in hazards.items() if facts.findings]
+    if blocked and not force:
+        lines = ["Refusing to remove:"]
+        lines += [f"  {b}  ({graph.worktree_of[b]})\n{hazards[b].description}" for b in blocked]
+        lines.append("Save any work first, then re-run with --force. Nothing was removed.")
+        raise TreeError("\n".join(lines), code=4, branches=blocked)
 
     print(
         f"Removing worktrees and unregistering {target} + its subtree (branch refs kept):",
         file=sys.stderr,
     )
-    print(format_tree(graph, root=target, stream=sys.stderr), file=sys.stderr)
+    _, remote = _root_remote(graph, target)
+    snapshots = {
+        b: BranchSnapshot(facts.status, _ahead_behind(b, remote, Path.cwd()), 0)
+        for b, facts in hazards.items()
+        if b != target and facts.status is not None
+    }
+    print(format_tree(graph, root=target, stream=sys.stderr, snapshots=snapshots), file=sys.stderr)
     # Said on every path, not just --force: `git status` never reports ignored files, so they are
     # deleted without ever having been counted as dirt. `.env` files and venvs live here.
     print("\nThis deletes each worktree directory, git-ignored files included.", file=sys.stderr)
-    if dirty:  # implies force
+    for b in blocked:
         print(
-            "\nWarning: --force will destroy uncommitted changes (and any git-ignored files) in:",
+            f"Warning: --force will destroy uncommitted changes if present in "
+            f"{b} ({graph.branches[b].worktree}).\n{hazards[b].description}",
             file=sys.stderr,
         )
-        for b in dirty:
-            print(f"  {b}  ({graph.branches[b].worktree})", file=sys.stderr)
     if mid_rebase:  # implies force
         print(
             "\nWarning: --force will discard the rebase in progress in:",
@@ -193,19 +187,20 @@ def cmd_remove(args: argparse.Namespace) -> None:
     # that plain `git worktree remove` used to guard (a worktree could go dirty during the
     # prompt). --force already opted out of the gate.
     if not force:
-        late = [
-            b
-            for b in subtree
-            if (info := graph.branches.get(b))
-            and info.worktree
-            and (_remove_blocking_dirt(info.worktree) or _has_active_rebase_safe(info.worktree))
-        ]
+        late = {}
+        for b in hazards:
+            wt = graph.worktree_of[b]
+            facts = inspect_worktree_hazards(wt)
+            if facts.findings:
+                late[b] = facts.description
+            elif _has_active_rebase_safe(wt):
+                late[b] = f"rebase in progress in {wt}"
         if late:
             raise TreeError(
-                "These worktrees became dirty after confirmation; nothing was removed:\n"
-                + "\n".join(f"  {b}  ({graph.branches[b].worktree})" for b in late),
+                "Cannot remove after confirmation. Nothing was removed.\n"
+                + "\n".join(f"  {b}: {reason}" for b, reason in late.items()),
                 code=4,
-                branches=late,
+                branches=list(late),
             )
 
     # Children-first. `_force_remove_worktree` handles submodule worktrees git refuses to remove
