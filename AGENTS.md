@@ -20,16 +20,15 @@ Daily helpers: `uv sync` installs dev dependencies, `uv run ruff check . --fix` 
 
 1. Add `cmd_<name>(args)` in `git_tree/_cmd_<name>.py`, decorated with `@subcommand("<name>", "<help>", arguments=arguments)` and, unless the command takes no flags (as in `git_tree/_cmd_log.py`), an `arguments(p)` function for its `add_argument` calls. Tag branch or path arguments with `_set_completer(p.add_argument(...), "git_heads" | "directories")`.
 2. Add `import git_tree._cmd_<name>` to `git_tree/__init__.py`. Importing the module runs the decorator that populates `_registry.COMMANDS` for `_build_parser()`; omitting it fails `test_every_command_module_is_registered`.
-3. Add a `RANK` entry (4, unless another layer imports it) in `tests/test_repo_structure.py`; omitting it fails `test_every_module_has_a_declared_rank`.
+3. Add a `RANK` entry of `4` in `tests/test_repo_structure.py`; omitting it fails `test_every_module_has_a_declared_rank`.
 
 The parser in `cli.py` is the single source of truth: those three edits wire dispatch (`args.func`), `-h`, the roff man page (`_render_manpage`), and bash/zsh completions (`_render_completions`). Commands that emit non-envelope output (`manpage`, `completions`) or have no JSON form (`log`) are special-cased in `main()` before `args.func` dispatch (`manpage` and `completions` set no `func`, and `cmd_manpage` takes the parser). If a new command creates a worktree, add it to the hand-written `parametrize` list in `tests/test_submodules.py::TestWorktreeCreationInitsSubmodules` so submodule initialization is checked.
 
 **Load-bearing placements** (each looks misplaced out of context, but moving it creates an import cycle):
 
-- `Color`, `_set_color_disabled`, `_use_color`, and `_color` live in `_git` because `git_echo` dims its own output; `WorktreeStatus` and `_worktree_status` live there too because `BranchInfo.is_dirty` calls the reader at runtime.
-- `_get_fork_commit` lives in `_graph` while `_set_fork_commit` lives in `_git` because the getter takes `BranchInfo` and the setter is called by `_register_child`.
-- `_tree_json` lives in `_display`, not `_graph`, because it calls `_pending_commit_count` and `_ahead_behind`.
-- Helpers shared by two commands (`_remove_blocking_dirt`, `_auto_rerere`) live in `_guards` or `_engine` so command modules never import each other.
+- `Color`, `_set_color_disabled`, `_use_color`, and `_color` live in `_git` because `git_echo` dims its own output.
+- `_tree_json` lives in `_display`, not `_graph`, because it shares `BranchSnapshot`, `_pending_commit_count`, and `_ahead_behind` with `format_tree` and `_hydrate`.
+- Helpers shared by multiple commands (such as `_remove_blocking_dirt`) live in `_guards` or `_engine` so command modules never import each other.
 
 ## Principles and invariants
 
@@ -49,9 +48,9 @@ The parser in `cli.py` is the single source of truth: those three edits wire dis
 `tests/test_repo_structure.py` parses every `git_tree/*.py` file with `ast` (including imports inside function bodies and under `if TYPE_CHECKING:`) and enforces:
 
 - Every layered module on disk has a rank in `RANK`, and `RANK` contains no vanished modules.
-- Every intra-package import targets a strictly lower rank, with one declared exception: `SAME_RANK_ALLOWED = {("_engine", "_guards")}` (`_skip_empty_commits` calls `_refuse_unfinished_replay`).
+- Every intra-package import targets a strictly lower rank (no same-rank edges).
 - Nothing imports `cli` except `__main__.py`, which sits with `__init__.py` in `NOT_LAYERED`.
-- No `_cmd_*` module imports another `_cmd_*` module (strictly stronger than rank, barring L4 commands from importing `_cmd_skills` at L3).
+- No `_cmd_*` module imports another `_cmd_*` module.
 - `__init__.py` imports exactly the `_cmd_*` subcommand modules (excluding `_cmd_tree`, the parser's no-subcommand default), every subcommand module registers in `_registry.COMMANDS`, and every subparser dispatches to its own `cmd_<name>` handler (`completions` and `manpage` set no `func`).
 
 `ty` type-checks `git_tree/`, enforcing `ErrorKind` closure on `TreeError.kind` so invalid tags fail at check time rather than reaching consumers.

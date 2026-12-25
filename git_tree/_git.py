@@ -178,6 +178,22 @@ def _gitlink_paths(commit: str, *, cwd: Path | str | None = None) -> list[str]:
     return paths
 
 
+def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str:
+    """Return the stored fork commit when it is an ancestor of branch, else merge-base."""
+    if stored is None:
+        stored = git("config", f"branch.{branch}.tree-fork-commit", check=False)
+    if (
+        stored
+        and git_ok("rev-parse", "--verify", stored)
+        and git_ok("merge-base", "--is-ancestor", stored, branch)
+    ):
+        return stored
+    # check=False: a branch whose configured parent shares no history (malformed config)
+    # has no merge-base; return "" rather than crashing, so read-only paths like `--json`
+    # degrade gracefully (callers treat "" as "no fork point").
+    return git("merge-base", parent, branch, check=False)
+
+
 def _set_fork_commit(branch: str, commit: str) -> None:
     git("config", f"branch.{branch}.tree-fork-commit", commit)
 

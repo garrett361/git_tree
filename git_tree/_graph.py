@@ -10,47 +10,15 @@ from pathlib import Path
 
 from git_tree._errors import TreeError
 from git_tree._git import (
-    WorktreeStatus,
     _active_rebase_branch,
     _all_branch_config,
     _branch_remote,
-    _worktree_status,
+    _get_fork_commit,
     all_branch_names,
     git,
     git_lines,
     git_ok,
 )
-
-# Each branch records the commit it forks from its parent in
-# branch.<name>.tree-fork-commit. This is the parent's tip the branch was last
-# rebased onto (or created/attached at), used as the `--onto <old-base>` exclude
-# argument. It is the only reliable fork point once a parent moves ahead of its
-# child: merge-base(parent, child) drifts backward in that case.
-
-
-def _get_fork_commit(branch: str, parent: str, info: BranchInfo | None = None) -> str:
-    """Stored fork commit, else a merge-base fallback.
-
-    The stored fork is honored only when it is an ancestor of `branch`, so that the
-    `git rebase --onto <parent> <fork>` range (`fork..branch`) is exactly branch's own
-    commits. A history rewrite (a manual rebase, or an amend of the fork commit) can
-    leave the stored fork off branch's line; merge-base(parent, branch) — always an
-    ancestor of branch — is the safe boundary then, as it is for legacy branches.
-    """
-    if info is not None:
-        stored = info.fork_commit
-    else:
-        stored = git("config", f"branch.{branch}.tree-fork-commit", check=False)
-    if (
-        stored
-        and git_ok("rev-parse", "--verify", stored)
-        and git_ok("merge-base", "--is-ancestor", stored, branch)
-    ):
-        return stored
-    # check=False: a branch whose configured parent shares no history (malformed config)
-    # has no merge-base; return "" rather than crashing, so read-only paths like `--json`
-    # degrade gracefully (callers treat "" as "no fork point").
-    return git("merge-base", parent, branch, check=False)
 
 
 def _resolve_fork_arg(branch: str, commit: str) -> str:
@@ -68,7 +36,7 @@ def _resolve_fork_arg(branch: str, commit: str) -> str:
     return sha
 
 
-def _stale_fork_boundary(branch: str, parent: str, info: BranchInfo | None = None) -> str | None:
+def _stale_fork_boundary(branch: str, parent: str, stored_fork: str | None = None) -> str | None:
     """The commit `branch` should replay from instead of its fork, or None if the fork is sound.
 
     A fork is stale when `branch` does not descend from `parent` and its replay range opens with
@@ -86,7 +54,7 @@ def _stale_fork_boundary(branch: str, parent: str, info: BranchInfo | None = Non
         return None
     if git_ok("merge-base", "--is-ancestor", parent, branch):
         return None
-    fork = _get_fork_commit(branch, parent, info)
+    fork = _get_fork_commit(branch, parent, stored_fork)
     if not fork:
         return None
     if git("rev-list", "--merges", "-n1", f"{fork}..{branch}"):
@@ -114,32 +82,11 @@ def _stale_fork_boundary(branch: str, parent: str, info: BranchInfo | None = Non
     return copies[-1][2:] if copies else None
 
 
-@dataclass
-class BranchSnapshot:
-    """A read-only, concurrently-gathered snapshot of one worktree's state, produced by
-    `_hydrate` for the display/JSON paths so the per-worktree git calls overlap."""
-
-    status: WorktreeStatus
-    ahead_behind: tuple[int, int] | None
-    pending: int
-    rebase_in_progress: bool
-    stale_fork: str | None
-
-
-@dataclass
+@dataclass(frozen=True)
 class BranchInfo:
     name: str
     worktree: Path | None = None
-    fork_commit: str | None = None
-    # None until `_hydrate` fills it (display/JSON only). Mutation paths never hydrate, so
-    # they always compute live and never read a stale snapshot.
-    snapshot: BranchSnapshot | None = None
-
-    @property
-    def is_dirty(self) -> bool:
-        if self.snapshot is not None:
-            return self.snapshot.status.dirty
-        return self.worktree is not None and _worktree_status(self.worktree).dirty
+    fork_commit: str = ""
 
 
 @dataclass
@@ -283,7 +230,7 @@ def discover() -> Graph:
             orphaned.append((branch, parent))
             continue
 
-        fork_commit = bc.get("tree-fork-commit") or None
+        fork_commit = bc.get("tree-fork-commit", "")
         info = BranchInfo(
             name=branch,
             worktree=worktree_map.get(branch),

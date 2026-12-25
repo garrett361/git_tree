@@ -4,22 +4,20 @@ from __future__ import annotations
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from git_tree._git import (
     Color,
     _color,
+    _get_fork_commit,
     _has_active_rebase,
     _worktree_status,
     git,
     git_ok,
 )
 from git_tree._graph import (
-    BranchInfo,
-    BranchSnapshot,
-    Graph,
-    _get_fork_commit,
     _root_remote,
     _stale_fork_boundary,
     roots,
@@ -28,11 +26,32 @@ from git_tree._graph import (
 if TYPE_CHECKING:
     from typing import TextIO
 
+    from git_tree._git import WorktreeStatus
+    from git_tree._graph import BranchInfo, Graph
+
 BOX_PIPE = "│"
 BOX_TEE = "├──"
 BOX_ELBOW = "└──"
 BOX_SPACE = "   "
 BOX_PIPE_SPACE = "│  "
+
+
+@dataclass(frozen=True)
+class _JsonFields:
+    """JSON-only per-worktree state omitted during human tree rendering."""
+
+    rebase_in_progress: bool
+    stale_fork: str | None
+
+
+@dataclass(frozen=True)
+class BranchSnapshot:
+    """Concurrently gathered worktree state for display and JSON rendering."""
+
+    status: WorktreeStatus
+    ahead_behind: tuple[int, int] | None
+    pending: int
+    json: _JsonFields | None = None
 
 
 def _ahead_behind(branch: str, remote: str | None, worktree: Path) -> tuple[int, int] | None:
@@ -53,6 +72,7 @@ def _git_status_summary(
     branch: str,
     info: BranchInfo,
     remote: str | None,
+    snap: BranchSnapshot | None = None,
     *,
     stream: TextIO | None = None,
 ) -> str:
@@ -62,8 +82,7 @@ def _git_status_summary(
 
     parts: list[str] = []
 
-    snap = info.snapshot
-    status = snap.status if snap else _worktree_status(worktree)
+    status = snap.status if snap is not None else _worktree_status(worktree)
     if status.conflicted:
         parts.append(_color(f"✘{status.conflicted}", Color.RED, stream=stream))
     if status.staged:
@@ -73,7 +92,7 @@ def _git_status_summary(
     if status.untracked:
         parts.append(_color(f"?{status.untracked}", Color.RED, stream=stream))
 
-    ab = snap.ahead_behind if snap else _ahead_behind(branch, remote, worktree)
+    ab = snap.ahead_behind if snap is not None else _ahead_behind(branch, remote, worktree)
     if ab:
         ahead, behind = ab
         if ahead:
@@ -86,16 +105,9 @@ def _git_status_summary(
     return "[" + "".join(parts) + "]"
 
 
-def _pending_commit_count(parent: str, child: str, info: BranchInfo | None = None) -> int:
-    """Count commits on parent that child hasn't incorporated yet.
-
-    Counts from the stored fork point (where child currently sits on parent), so
-    the number matches what propagate would actually replay; merge-base would
-    over-count once parent and child have drifted.
-    """
-    if info is not None and info.snapshot is not None:
-        return info.snapshot.pending
-    base = _get_fork_commit(child, parent, info)
+def _pending_commit_count(parent: str, child: str, stored_fork: str | None = None) -> int:
+    """Count commits on parent that child has not incorporated yet."""
+    base = _get_fork_commit(child, parent, stored_fork)
     if not base:
         return 0
     out = git("rev-list", "--count", f"{base}..{parent}", check=False)
@@ -107,6 +119,7 @@ def format_tree(
     root: str,
     show_counts: bool = False,
     current: str | None = None,
+    snapshots: dict[str, BranchSnapshot] | None = None,
     *,
     stream: TextIO | None = None,
 ) -> str:
@@ -125,6 +138,7 @@ def format_tree(
         current=current,
         remote=tree_remote,
         stream=stream,
+        snapshots=snapshots,
     )
     return "\n".join(lines)
 
@@ -139,6 +153,7 @@ def _format_subtree(
     current: str | None = None,
     remote: str | None = None,
     stream: TextIO | None = None,
+    snapshots: dict[str, BranchSnapshot] | None = None,
 ) -> None:
     # The graph is acyclic: discover() prunes any cycle, so this recursion is bounded.
     for i, child in enumerate(children):
@@ -146,10 +161,11 @@ def _format_subtree(
         connector = BOX_ELBOW if is_last else BOX_TEE
 
         info = graph.branches.get(child)
+        snap = snapshots.get(child) if snapshots else None
         annotation = ""
         if info and info.worktree:
             wt = str(info.worktree).replace(str(Path.home()), "~")
-            status = _git_status_summary(child, info, remote, stream=stream)
+            status = _git_status_summary(child, info, remote, snap, stream=stream)
             status_part = f"  {status}" if status else ""
             annotation = f"  {wt}{status_part}"
         elif info:
@@ -158,7 +174,12 @@ def _format_subtree(
         if show_counts:
             parent = graph.parent_of.get(child, "")
             if parent:
-                n = _pending_commit_count(parent, child, info)
+                stored_fork = info.fork_commit if info else None
+                n = (
+                    snap.pending
+                    if snap is not None
+                    else _pending_commit_count(parent, child, stored_fork)
+                )
                 if n > 0:
                     annotation += f"  [{n} new]"
 
@@ -177,6 +198,7 @@ def _format_subtree(
                 current=current,
                 remote=remote,
                 stream=stream,
+                snapshots=snapshots,
             )
 
 
@@ -187,7 +209,7 @@ def _subtree_lines(graph: Graph, root: str, *, show_counts: bool = False) -> lis
     ]
 
 
-def _tree_json(graph: Graph) -> dict:
+def _tree_json(graph: Graph, snapshots: dict[str, BranchSnapshot] | None = None) -> dict:
     """Full-forest machine-readable state: every branch with edges, remote, and worktree
     status. Roots come first, then descendants (topological). See `git tree --json`."""
     ordered: list[str] = []
@@ -214,6 +236,9 @@ def _tree_json(graph: Graph) -> dict:
         parent = graph.parent_of.get(name)
         worktree = graph.worktree_of.get(name)
         info = graph.branches.get(name)
+        snap = snapshots.get(name) if snapshots else None
+        json_snap = snap.json if snap is not None else None
+        stored_fork = info.fork_commit if info else None
         root, remote = _root_remote(graph, name)
         entry: dict = {
             "name": name,
@@ -221,7 +246,7 @@ def _tree_json(graph: Graph) -> dict:
             "children": graph.children_of.get(name, []),
             "root": root,
             "remote": remote,
-            "fork_commit": info.fork_commit if info else None,
+            "fork_commit": (info.fork_commit or None) if info else None,
             "worktree": str(worktree) if worktree else None,
             "dirty": None,
             "staged": None,
@@ -231,17 +256,25 @@ def _tree_json(graph: Graph) -> dict:
             "rebase_in_progress": None,
             "ahead": None,
             "behind": None,
-            "pending_from_parent": _pending_commit_count(parent, name, info) if parent else None,
+            "pending_from_parent": (
+                (
+                    snap.pending
+                    if snap is not None
+                    else _pending_commit_count(parent, name, stored_fork)
+                )
+                if parent
+                else None
+            ),
             "stale_fork": None,
         }
         if parent:
-            snap = info.snapshot if info else None
             entry["stale_fork"] = (
-                snap.stale_fork if snap else _stale_fork_boundary(name, parent, info)
+                json_snap.stale_fork
+                if json_snap is not None
+                else _stale_fork_boundary(name, parent, stored_fork)
             )
         if worktree:
-            snap = info.snapshot if info else None
-            st = snap.status if snap else _worktree_status(worktree)
+            st = snap.status if snap is not None else _worktree_status(worktree)
             entry.update(
                 dirty=st.dirty,
                 staged=st.staged,
@@ -249,10 +282,12 @@ def _tree_json(graph: Graph) -> dict:
                 untracked=st.untracked,
                 conflicted=st.conflicted,
                 rebase_in_progress=(
-                    snap.rebase_in_progress if snap else _has_active_rebase(worktree)
+                    json_snap.rebase_in_progress
+                    if json_snap is not None
+                    else _has_active_rebase(worktree)
                 ),
             )
-            ab = snap.ahead_behind if snap else _ahead_behind(name, remote, worktree)
+            ab = snap.ahead_behind if snap is not None else _ahead_behind(name, remote, worktree)
             if ab:
                 entry["ahead"], entry["behind"] = ab
         if name in orphan_parent:
@@ -269,33 +304,37 @@ def _tree_json(graph: Graph) -> dict:
     }
 
 
-def _hydrate(graph: Graph, branches: list[str]) -> None:
-    """Concurrently snapshot each branch's worktree state onto its BranchInfo.
-
-    Read-only: the display and --json paths call this so the per-worktree git calls
-    (`status`, ahead/behind, pending-count, rebase check) overlap instead of running
-    serially — the dominant cost on slow/networked filesystems, where each `git status`
-    is a working-tree walk of stat round-trips. Branches without a worktree are skipped.
-    Threads are correct here: every call blocks in `subprocess`, releasing the GIL.
-    """
+def _hydrate(
+    graph: Graph, branches: list[str], *, include_json: bool = False
+) -> dict[str, BranchSnapshot]:
+    """Concurrently gather per-worktree state snapshots for the given branches."""
     targets = [
         info for b in branches if (info := graph.branches.get(b)) and info.worktree is not None
     ]
     if not targets:
-        return
+        return {}
 
-    def snapshot(info: BranchInfo) -> None:
+    def snapshot(info: BranchInfo) -> tuple[str, BranchSnapshot]:
         wt = info.worktree
         assert wt is not None  # filtered above
         parent = graph.parent_of.get(info.name)
         _, remote = _root_remote(graph, info.name)
-        info.snapshot = BranchSnapshot(
+        json_fields = (
+            _JsonFields(
+                rebase_in_progress=_has_active_rebase(wt),
+                stale_fork=(
+                    _stale_fork_boundary(info.name, parent, info.fork_commit) if parent else None
+                ),
+            )
+            if include_json
+            else None
+        )
+        return info.name, BranchSnapshot(
             status=_worktree_status(wt),
             ahead_behind=_ahead_behind(info.name, remote, wt),
-            pending=_pending_commit_count(parent, info.name, info) if parent else 0,
-            rebase_in_progress=_has_active_rebase(wt),
-            stale_fork=_stale_fork_boundary(info.name, parent, info) if parent else None,
+            pending=_pending_commit_count(parent, info.name, info.fork_commit) if parent else 0,
+            json=json_fields,
         )
 
     with ThreadPoolExecutor(max_workers=min(len(targets), 32)) as ex:
-        list(ex.map(snapshot, targets))
+        return dict(ex.map(snapshot, targets))

@@ -22,7 +22,8 @@ from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._cmd_split import cmd_split
 from git_tree._errors import ConflictError, TreeError
-from git_tree._graph import BranchInfo, _get_fork_commit, discover
+from git_tree._git import _get_fork_commit
+from git_tree._graph import discover
 from git_tree.cli import main
 
 from .conftest import RepoHelper, cli_args
@@ -288,9 +289,8 @@ class TestForkAncestorGuard:
         assert _get_fork_commit("child", "main") == mb
         assert _get_fork_commit("child", "main") != side_tip
 
-        # BranchInfo path (the one propagate actually uses): stored fork arrives via info.
-        info = BranchInfo(name="child", fork_commit=side_tip)
-        assert _get_fork_commit("child", "main", info) == mb
+        # Stored-value path (the one propagate actually uses): stored fork arrives directly.
+        assert _get_fork_commit("child", "main", side_tip) == mb
 
     def test_ancestral_fork_honored_despite_merge_base_drift(self, repo: RepoHelper) -> None:
         # main=c0+m1; b=c0+m1+b1 with fork=m1. Reword m1 so merge-base(main, b) drifts
@@ -306,6 +306,7 @@ class TestForkAncestorGuard:
         mb = repo.git("merge-base", "main", "b")
         assert mb != m1  # merge-base drifted below the fork
         assert _get_fork_commit("b", "main") == m1
+        assert _get_fork_commit("b", "main", "") == mb
 
     def test_fork_equal_to_branch_tip_is_kept(self, repo: RepoHelper) -> None:
         # A fork equal to the branch tip is its own ancestor (empty replay range); it

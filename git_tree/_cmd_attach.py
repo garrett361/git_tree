@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
+    _get_fork_commit,
     _get_tree_parent,
     _register_child,
     _would_cycle,
@@ -15,7 +16,7 @@ from git_tree._git import (
     git,
     git_ok,
 )
-from git_tree._graph import _get_fork_commit, _resolve_fork_arg
+from git_tree._graph import _resolve_fork_arg
 from git_tree._prompt import _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer

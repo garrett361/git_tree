@@ -1,6 +1,6 @@
 """The layering of `git_tree/` is an invariant, not a convention: this test is what checks it.
 
-`AGENTS.md` gives every module a rank and allows imports only into a strictly lower rank, which is
+`RANK` below gives every module a rank and allows imports only into a strictly lower rank, which is
 what keeps the package acyclic. Modules are parsed with `ast` rather than imported: importing them
 proves nothing (Python tolerates plenty of cycles at runtime, and a failure would name an
 ImportError rather than the offending edge), and it would miss deferred imports entirely.
@@ -23,7 +23,7 @@ RANK = {
     "_display": 3,
     "_guards": 3,
     "_engine": 3,
-    "_cmd_skills": 3,
+    "_cmd_skills": 4,
     "_cmd_tree": 4,
     "_cmd_branch": 4,
     "_cmd_attach": 4,
@@ -37,10 +37,6 @@ RANK = {
     "_cmd_log": 4,
     "cli": 5,
 }
-
-# The one declared exception to "strictly lower": `_engine._skip_empty_commits` calls
-# `_guards._refuse_unfinished_replay`. Both sit at L3, and the edge runs one way only.
-SAME_RANK_ALLOWED = {("_engine", "_guards")}
 
 # `__init__.py` holds nothing but the side-effect imports that run the `@subcommand` decorators,
 # and `__main__.py` is a two-line shim whose whole job is to call `cli:main`, so it is the single
@@ -91,12 +87,13 @@ def test_every_module_has_a_declared_rank() -> None:
     on_disk = set(_modules())
     unranked = sorted(on_disk - set(RANK))
     assert not unranked, (
-        f"modules on disk with no declared rank: {unranked}. Give each one a rank in RANK here and "
-        "in the layer list in AGENTS.md; until then its imports go unchecked."
+        f"modules on disk with no declared rank: {unranked}. Give each one a rank in RANK in "
+        "tests/test_repo_structure.py; until then its imports go unchecked."
     )
     vanished = sorted(set(RANK) - on_disk)
     assert not vanished, (
-        f"ranked modules that no longer exist: {vanished}. Drop them from RANK and from AGENTS.md."
+        f"ranked modules that no longer exist: {vanished}. Drop them from RANK in "
+        "tests/test_repo_structure.py."
     )
 
 
@@ -105,12 +102,10 @@ def test_imports_only_reach_strictly_lower_ranks() -> None:
     for src, dst in _edges():
         if dst not in RANK:
             violations.append(f"{src}(L{RANK[src]}) -> {dst}(no rank): unknown target")
-        elif (src, dst) in SAME_RANK_ALLOWED:
-            continue
         elif RANK[dst] > RANK[src]:
             violations.append(f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]}): back-edge")
         elif RANK[dst] == RANK[src]:
-            violations.append(f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]}): undeclared same-rank")
+            violations.append(f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]}): same-rank")
     assert not violations, (
         "imports must go to a strictly lower rank: "
         + "; ".join(violations)
@@ -127,7 +122,6 @@ def test_nothing_imports_the_cli_surface() -> None:
 
 
 def test_no_command_module_imports_another_command_module() -> None:
-    # Strictly stronger than the rank rule, which permits an L4 command reaching `_cmd_skills`(L3).
     violations = [
         f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]})"
         for src, dst in _edges()

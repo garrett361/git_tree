@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from git_tree._display import _subtree_lines
 from git_tree._engine import (
-    _auto_rerere,
     _propagate_descendants,
     _rebase_branch,
     _resume_cmd,
@@ -17,6 +16,7 @@ from git_tree._errors import TreeError
 from git_tree._git import (
     _active_rebase_branch,
     _carry_remote_to_root,
+    _get_fork_commit,
     _get_tree_parent,
     _has_active_rebase,
     _is_git_tree_rebase,
@@ -26,13 +26,7 @@ from git_tree._git import (
     git_lines,
     git_ok,
 )
-from git_tree._graph import (
-    _get_fork_commit,
-    _resolve_fork_arg,
-    discover,
-    root_of,
-    warn_graph_diagnostics,
-)
+from git_tree._graph import _resolve_fork_arg, discover, root_of, warn_graph_diagnostics
 from git_tree._guards import (
     _mid_rebase_branches,
     _require_clean_state,
@@ -136,10 +130,11 @@ def cmd_rebase(args: argparse.Namespace) -> None:
             f"in the tree (would create a cycle)."
         )
 
+    info = graph.branches.get(branch)
     fork_point = (
         _resolve_fork_arg(branch, args.fork)
         if args.fork is not None
-        else _get_fork_commit(branch, old_parent, graph.branches.get(branch))
+        else _get_fork_commit(branch, old_parent, info.fork_commit if info else None)
     )
     commit_count = len(git_lines("rev-list", f"{fork_point}..{branch}"))
 
@@ -147,7 +142,6 @@ def cmd_rebase(args: argparse.Namespace) -> None:
 
     siblings = [b for b, p in graph.parent_of.items() if p == old_parent and b != branch]
 
-    info = graph.branches.get(branch)
     if not info or not info.worktree:
         raise TreeError(
             f"{branch} needs a worktree. Add one with: git worktree add <path> {branch}",
@@ -225,7 +219,7 @@ def cmd_rebase(args: argparse.Namespace) -> None:
     if args.dry_run or not _proceed(args, "Proceed?"):
         return
 
-    auto_rerere = _auto_rerere(args)
+    auto_rerere = not args.no_auto_rerere
 
     # Reparent + carry the remote BEFORE the rebase so a conflict leaves config pointing at
     # the intended new parent. That makes a conflict resumable the same way any propagate conflict

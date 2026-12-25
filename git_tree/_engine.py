@@ -11,22 +11,23 @@ from git_tree._git import (
     _active_rebase_onto,
     _foreign_rebase_phrase,
     _foreign_rebase_reason,
+    _get_fork_commit,
     _has_active_rebase,
     _has_unmerged,
     _set_fork_commit,
     _stash_push_if_created,
+    _worktree_status,
     git,
     git_echo,
     git_echo_ok,
     git_lines,
     git_ok,
 )
-from git_tree._graph import BranchInfo, Graph, _get_fork_commit
-from git_tree._guards import _refuse_unfinished_replay
 
 if TYPE_CHECKING:
-    import argparse
     from pathlib import Path
+
+    from git_tree._graph import BranchInfo, Graph
 
 # [empty-patch handling]
 #
@@ -189,6 +190,34 @@ def _drive_conflicted_rebase(
             _conflict_exit(child, parent, cwd, stash, resume_cmd)
 
 
+def _refuse_unfinished_replay(
+    branch: str, cwd: Path, stash: str | None, resume_cmd: list[str]
+) -> NoReturn:
+    """The rebase stopped with no conflict but with changes present, so it cannot be skipped."""
+    # Unstaged only (worktree vs index), not `diff HEAD`: those are the files that block
+    # `git rebase --continue`, and they are the only ones the advised stash may take. A pathspec
+    # built from `diff HEAD` would also list the staged conflict resolution, so running the advice
+    # verbatim would stash it, leave index == HEAD, and empty the replay.
+    files = git_lines("diff", "--name-only", cwd=cwd)
+    paths = " ".join(files) or "<file>..."
+    lines = [
+        f"{branch}'s rebase in {cwd} is stopped with unstaged changes that are not a conflict:",
+        *(f"  {f}" for f in files),
+        "`git rebase --continue` refuses while they are unstaged and `git rebase --skip` would",
+        "discard them. Move just these aside, leaving any staged conflict resolution in the index:",
+        f"    git -C {cwd} stash push -- {paths}",
+        f"Then re-run: {' '.join(resume_cmd)}",
+    ]
+    if stash:
+        lines.append(f"An earlier stash from this run is also waiting: git stash apply {stash}")
+    raise TreeError(
+        "\n".join(lines),
+        code=4,
+        branches=[branch],
+        remedy=list(resume_cmd),
+    )
+
+
 def _conflict_exit(
     child: str, parent: str, cwd: Path, stash: str | None, resume_cmd: list[str]
 ) -> NoReturn:
@@ -244,7 +273,7 @@ def _rebase_branch(
     the resume hint on conflict."""
     cwd = info.worktree
     assert cwd is not None  # callers guarantee a worktree via _require_worktrees
-    stash = _stash_push_if_created(cwd) if info.is_dirty else None
+    stash = _stash_push_if_created(cwd) if _worktree_status(cwd).dirty else None
     note = _rebase_onto(branch, onto, fork_point, cwd, auto_rerere, stash, resume_cmd)
     # Rebase succeeded; record the fork before the pop (which only touches the
     # working tree). `rev-parse(onto)` is stable here — rebasing `branch` never
@@ -325,11 +354,6 @@ def _resume_cmd(branch: str) -> list[str]:
     return ["git", "tree", "propagate", branch]
 
 
-def _auto_rerere(args: argparse.Namespace) -> bool:
-    """Whether to auto-continue rebases via rerere (on unless `--no-auto-rerere`)."""
-    return not args.no_auto_rerere
-
-
 def _propagate_descendants(
     branch: str,
     graph: Graph,
@@ -348,7 +372,7 @@ def _propagate_descendants(
     for child in descendants:
         parent = graph.parent_of[child]
         info = graph.branches[child]
-        fork_point = _get_fork_commit(child, parent, info)
+        fork_point = _get_fork_commit(child, parent, info.fork_commit)
         r = _advance_branch(
             child, parent, info, fork_point, auto_rerere=auto_rerere, resume_cmd=resume_cmd
         )

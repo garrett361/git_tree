@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from git_tree._errors import TreeError
 from git_tree._git import (
     _carry_remote_to_root,
+    _get_fork_commit,
     _get_tree_parent,
     _init_submodules_or_warn,
     _pending_sequencer_op,
@@ -22,7 +23,6 @@ from git_tree._git import (
     git_lines,
     git_ok,
 )
-from git_tree._graph import _get_fork_commit
 from git_tree._guards import _require_initialized_submodules
 from git_tree._prompt import _proceed, _prompt, _require_input, _select_one
 from git_tree._registry import subcommand

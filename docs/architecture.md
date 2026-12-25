@@ -92,10 +92,10 @@ flowchart TB
 `git_tree/` is organized into flat modules in a strictly acyclic, one-way import graph. `RANK` in `tests/test_repo_structure.py` is the authoritative module list and layer order; do not duplicate the per-module list in docs.
 
 - **L0** holds dependency-free foundations: error types and the closed `ErrorKind` `StrEnum`, the `@subcommand` registry, and the parser-driven man page and shell-completion renderers.
-- **L1** wraps git subprocesses, config access, ANSI color, worktree/submodule/rebase state readers, and interactive prompts.
-- **L2** models the branch dependency graph (`Graph`, `BranchInfo`, `BranchSnapshot`), builds it silently from git config and `git worktree list` (`discover()`), exposes `warn_graph_diagnostics()` so each command emits orphan/cycle warnings to stderr once per invocation, resolves roots and fork commits, and detects stale forks. `Graph` carries `parent_of`, `children_of`, `branches`, `worktree_of` (including roots, which have no `BranchInfo`), plus `cycles` and `orphans` diagnostics.
-- **L3** holds tree display and JSON serialization, pre-flight safety gates, and the cascade engine (plus the skills command). `_engine -> _guards` is the sole declared same-rank edge (`_skip_empty_commits` calls `_refuse_unfinished_replay`).
-- **L4** holds the remaining per-command handlers. Command modules never import each other; helpers shared by two commands live in L3 (`_guards` or `_engine`).
+- **L1** wraps git subprocesses, config access (including fork-commit reads and writes), ANSI color, worktree/submodule/rebase state readers, and interactive prompts.
+- **L2** models the branch dependency graph (`Graph`, frozen `BranchInfo`), builds it silently from git config and `git worktree list` (`discover()`), exposes `warn_graph_diagnostics()` so each command emits orphan/cycle warnings to stderr once per invocation, resolves roots and `--fork` arguments, and detects stale forks. `Graph` carries `parent_of`, `children_of`, `branches`, `worktree_of` (including roots, which have no `BranchInfo`), plus `cycles` and `orphans` diagnostics.
+- **L3** holds tree display (including concurrent worktree hydration via `BranchSnapshot` and JSON serialization), pre-flight safety gates, and the cascade engine.
+- **L4** holds every per-command handler. Command modules never import each other; helpers shared by multiple commands live in L3 (`_guards` or `_engine`).
 - **L5** (`cli.py`) owns the CLI boundary: `_build_parser()` (the single source of truth feeding dispatch, `-h`, roff man page, and bash/zsh completions), `main()`, JSON envelope rendering, and the two non-envelope commands (`completions` and `manpage`).
 
 `__init__.py` (which imports every `_cmd_*` subcommand module to run its `@subcommand` decorator) and `__main__.py` (which invokes `cli:main`) sit outside the rank table in `NOT_LAYERED`.

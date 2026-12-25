@@ -17,11 +17,11 @@ def cmd_tree(args: argparse.Namespace) -> dict | None:
     graph = discover()
     warn_graph_diagnostics(graph)
     if args.json:
-        _hydrate(graph, list(graph.branches))
+        snapshots = _hydrate(graph, list(graph.branches), include_json=True)
         # Always the full forest, regardless of current branch or --all: an agent querying
         # state usually isn't "on" a tree branch, and JSON has no clutter cost. Returned (not
         # printed) so main() wraps it in the envelope and writes it to the real stdout.
-        return _tree_json(graph)
+        return _tree_json(graph, snapshots=snapshots)
     raw = git("rev-parse", "--abbrev-ref", "HEAD", check=False)
     current = None if (not raw or raw == "HEAD") else raw
 
@@ -38,8 +38,11 @@ def cmd_tree(args: argparse.Namespace) -> dict | None:
 
     if to_show:
         rendered = [b for r in to_show for b in (r, *graph.downstream_from(r))]
-        _hydrate(graph, rendered)
-        blocks = [format_tree(graph, root=r, current=current, show_counts=True) for r in to_show]
+        snapshots = _hydrate(graph, rendered)
+        blocks = [
+            format_tree(graph, root=r, current=current, show_counts=True, snapshots=snapshots)
+            for r in to_show
+        ]
         print("\n\n".join(blocks))
     elif not all_roots:
         print(

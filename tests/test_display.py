@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from git_tree._display import _git_status_summary, format_tree
+from git_tree._display import _git_status_summary, _hydrate, format_tree
 from git_tree._git import _worktree_status
 from git_tree._graph import BranchInfo, discover
 from git_tree.cli import cmd_tree, main
@@ -188,3 +188,47 @@ class TestStatusRemote:
         assert "child" in out
         assert "⇡" not in out
         assert "⇣" not in out
+
+
+class TestHydrate:
+    def test_human_hydrate_skips_json_only_fields(self, repo: RepoHelper, tmp_path) -> None:
+        repo.commit("f.txt", "base", "base")
+
+        repo.branch("rebasing", parent="main")
+        wt_rebasing = repo.worktree("rebasing", str(tmp_path / "wt-rebasing"))
+        (wt_rebasing / "f.txt").write_text("from rebasing")
+        repo.git("add", "f.txt", cwd=wt_rebasing)
+        repo.git("commit", "-m", "rebasing change", cwd=wt_rebasing)
+        repo.commit("f.txt", "from main", "main change")
+        repo.git("rebase", "main", cwd=wt_rebasing, check=False)
+
+        repo.branch("P", parent="main")
+        wt_p = repo.worktree("P", str(tmp_path / "wt-P"))
+        (wt_p / "p.txt").write_text("a")
+        repo.git("add", "p.txt", cwd=wt_p)
+        repo.git("commit", "-m", "A", cwd=wt_p)
+        a_copy = repo.git("rev-parse", "P")
+
+        repo.git("branch", "stale", "P")
+        wt_stale = repo.worktree("stale", str(tmp_path / "wt-stale"))
+        (wt_stale / "s.txt").write_text("s")
+        repo.git("add", "s.txt", cwd=wt_stale)
+        repo.git("commit", "-m", "S1", cwd=wt_stale)
+
+        repo.git("reset", "--hard", "main", cwd=wt_p)
+        (wt_p / "x.txt").write_text("x")
+        repo.git("add", "x.txt", cwd=wt_p)
+        repo.git("commit", "-m", "X", cwd=wt_p)
+        repo.git("cherry-pick", a_copy, cwd=wt_p)
+        repo.set_parent("stale", "P")
+
+        graph = discover()
+        human = _hydrate(graph, ["rebasing", "stale"])
+        assert human["rebasing"].json is None
+        assert human["stale"].json is None
+
+        full = _hydrate(graph, ["rebasing", "stale"], include_json=True)
+        assert full["rebasing"].json is not None
+        assert full["rebasing"].json.rebase_in_progress is True
+        assert full["stale"].json is not None
+        assert full["stale"].json.stale_fork == a_copy

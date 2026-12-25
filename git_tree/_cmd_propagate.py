@@ -8,13 +8,12 @@ from typing import TYPE_CHECKING
 from git_tree._display import _subtree_lines
 from git_tree._engine import (
     _advance_branch,
-    _auto_rerere,
     _propagate_descendants,
     _resume_cmd,
 )
 from git_tree._errors import TreeError
-from git_tree._git import _has_active_rebase, current_branch
-from git_tree._graph import _get_fork_commit, discover, warn_graph_diagnostics
+from git_tree._git import _get_fork_commit, _has_active_rebase, current_branch
+from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _require_fresh_forks, _require_ready
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
@@ -105,7 +104,7 @@ def cmd_propagate(args: argparse.Namespace) -> None:
     # agent `remedy` runnable without -y). Only a fresh propagate asks.
     if not is_resume and not _proceed(args, "Proceed?"):
         return
-    auto_rerere = _auto_rerere(args)
+    auto_rerere = not args.no_auto_rerere
 
     print(file=sys.stderr)
     if named_mid:
@@ -121,7 +120,7 @@ def cmd_propagate(args: argparse.Namespace) -> None:
             branch,
             parent,
             info,
-            _get_fork_commit(branch, parent, info),
+            _get_fork_commit(branch, parent, info.fork_commit),
             auto_rerere=auto_rerere,
             resume_cmd=resume_cmd,
         )

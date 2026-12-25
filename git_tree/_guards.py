@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import shlex
 import sys
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
 from git_tree._git import (
     _check_submodule_health,
     _config_bool,
+    _get_fork_commit,
     _gitlink_paths,
     _has_active_rebase,
     _has_active_rebase_safe,
@@ -21,7 +22,7 @@ from git_tree._git import (
     _worktree_status,
     git_lines,
 )
-from git_tree._graph import _get_fork_commit, _stale_fork_boundary
+from git_tree._graph import _stale_fork_boundary
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,34 +67,6 @@ def _remove_blocking_dirt(wt: Path) -> bool:
         check=False,
     )
     return proc.returncode != 0 or bool(proc.stdout.strip())
-
-
-def _refuse_unfinished_replay(
-    branch: str, cwd: Path, stash: str | None, resume_cmd: list[str]
-) -> NoReturn:
-    """The rebase stopped with no conflict but with changes present, so it cannot be skipped."""
-    # Unstaged only (worktree vs index), not `diff HEAD`: those are the files that block
-    # `git rebase --continue`, and they are the only ones the advised stash may take. A pathspec
-    # built from `diff HEAD` would also list the staged conflict resolution, so running the advice
-    # verbatim would stash it, leave index == HEAD, and empty the replay.
-    files = git_lines("diff", "--name-only", cwd=cwd)
-    paths = " ".join(files) or "<file>..."
-    lines = [
-        f"{branch}'s rebase in {cwd} is stopped with unstaged changes that are not a conflict:",
-        *(f"  {f}" for f in files),
-        "`git rebase --continue` refuses while they are unstaged and `git rebase --skip` would",
-        "discard them. Move just these aside, leaving any staged conflict resolution in the index:",
-        f"    git -C {cwd} stash push -- {paths}",
-        f"Then re-run: {' '.join(resume_cmd)}",
-    ]
-    if stash:
-        lines.append(f"An earlier stash from this run is also waiting: git stash apply {stash}")
-    raise TreeError(
-        "\n".join(lines),
-        code=4,
-        branches=[branch],
-        remedy=list(resume_cmd),
-    )
 
 
 def _require_worktrees(branches: list[str], graph: Graph) -> None:
@@ -204,11 +177,12 @@ def _require_fresh_forks(
         if not parent:
             continue
         info = graph.branches.get(b)
-        boundary = _stale_fork_boundary(b, parent, info)
+        stored_fork = info.fork_commit if info else None
+        boundary = _stale_fork_boundary(b, parent, stored_fork)
         if boundary is None:
             continue
         stale.append(b)
-        fork = _get_fork_commit(b, parent, info)
+        fork = _get_fork_commit(b, parent, stored_fork)
         replay_now = len(git_lines("rev-list", f"{fork}..{b}"))
         replay_fixed = len(git_lines("rev-list", f"{boundary}..{b}"))
         copies = replay_now - replay_fixed
