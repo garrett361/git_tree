@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 from git_tree._display import _subtree_lines
 from git_tree._engine import (
     _advance_branch,
+    _cascade_flags,
     _propagate_descendants,
-    _resume_cmd,
 )
 from git_tree._errors import TreeError
 from git_tree._git import _get_fork_commit, _has_active_rebase, current_branch
@@ -57,9 +57,8 @@ def cmd_propagate(args: argparse.Namespace) -> None:
     warn_graph_diagnostics(graph)
 
     descendants = graph.downstream_from(branch)
-    resume_cmd = _resume_cmd(branch)
-    if args.no_descendants:
-        resume_cmd = [*resume_cmd, "--no-descendants"]
+    flags = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
+    resume_cmd = ["git", "tree", "propagate", branch, *flags]
 
     # `propagate` is also the universal resume: if a conflict stopped an earlier cascade, the
     # user resolves + `git add` and re-runs this command, which finishes the interrupted rebase
@@ -91,7 +90,7 @@ def cmd_propagate(args: argparse.Namespace) -> None:
         # A resume continues a cascade whose descendants were all checked before it started;
         # a half-replayed range would only misread.
         if not is_resume and not args.allow_stale_fork:
-            _require_fresh_forks(descendants, graph)
+            _require_fresh_forks(descendants, graph, dry_run=args.dry_run)
 
     print(f"Propagating from {branch}:", file=sys.stderr)
     if args.no_descendants:

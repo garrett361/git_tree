@@ -432,7 +432,7 @@ class TestStaleFork:
         with pytest.raises(TreeError) as exc:
             cmd_rebase(cli_args(target="P", branch="C", yes=True))
         assert exc.value.kind == "stale_fork"
-        assert f"git tree rebase P C --fork {b_copy}\n" in exc.value.message
+        assert f"git tree rebase P C --fork {b_copy} -y\n" in exc.value.message
         assert repo.git("rev-parse", "C") == c_tip
 
         cmd_rebase(cli_args(target="P", branch="C", yes=True, fork=b_copy[:9]))
@@ -447,7 +447,7 @@ class TestStaleFork:
         with pytest.raises(TreeError) as exc:
             cmd_rebase(cli_args(target="T", branch="C", yes=True))
         assert exc.value.kind == "stale_fork"
-        assert f"git tree rebase T C --fork {b_copy}\n" in exc.value.message
+        assert f"git tree rebase T C --fork {b_copy} -y\n" in exc.value.message
         assert repo.git("rev-parse", "C") == c_tip
 
         with pytest.raises(ConflictError):

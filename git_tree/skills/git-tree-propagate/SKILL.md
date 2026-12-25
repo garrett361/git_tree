@@ -34,8 +34,7 @@ Exit 0 finished the cascade. Exit 3 stopped on a conflict.
 
 ## 3. Resolve a conflict
 
-The error names the branch, its worktree, the conflicted files, and a `remedy` command, exposed
-under `--json` as `error.branch`, `error.branches`, `error.worktree`, `error.conflicted_files`, `error.remedy`.
+On exit 3, `--json` reports `error.branch`, `error.branches`, `error.worktree`, and `error.conflicted_files`. Look for `error.remedy` for the resume command.
 
 **Never `git add` a resolution the user has not approved.** Per file:
 
@@ -49,8 +48,7 @@ under `--json` as `error.branch`, `error.branches`, `error.worktree`, `error.con
    again. The user decides once.
 5. Only after explicit approval, write the file and `git add` it in that worktree.
 
-With every conflicted file resolved and staged, run the `remedy` exactly as given (if the
-original call passed `--no-descendants`, the remedy carries it too, so do not drop it):
+Once every conflict is resolved and staged, run the resume argv from the original conflict, keeping `--no-descendants` and `--no-auto-rerere` if present. If the command is missing, check which rebase is in progress and confirm the original scope before resuming.
 
 ```sh
 git tree propagate <branch>
@@ -81,19 +79,7 @@ Confirm `pending_from_parent` is 0 for the branches you touched.
 ## Refusals
 
 - `kind=unresolved_conflicts`: files still conflicted, or resolved but not `git add`ed.
-- `stopped with unstaged changes that are not a conflict`: the most likely one to hit on a resume.
-  The conflict is resolved and staged, but some other tracked file in that worktree is modified and
-  unstaged, so git refuses to continue and skipping would discard it. The message lists exactly
-  those unstaged files and prints the stash command with them named, safe to run verbatim:
-
-  ```sh
-  git -C <worktree> stash push -- <file>...
-  ```
-
-  Then re-run the resume. Keep the pathspec: a bare `git stash push` also takes the staged conflict
-  resolution, leaving an empty index and an empty replay. And do not `git add` these files:
-  `--continue` commits whatever is staged as the commit being replayed, so that folds unrelated
-  work into someone else's commit.
+- `stopped with unstaged changes that are not a conflict`: save the unstaged edits separately before resuming. A stash can take the staged resolution too, even with a pathspec. Check the staged diff before resuming so the replay keeps the approved resolution and excludes unrelated edits.
 - `an operation in progress that rebasing would discard`: a merge, cherry-pick, or revert is
   half-done in that worktree. Finish or abort it there, then re-run. Note this fires even when
   the user has already staged their resolutions, which is why nothing else caught it.

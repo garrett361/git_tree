@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NoReturn
 
 from git_tree._errors import ConflictError, ErrorKind, TreeError
 from git_tree._git import (
+    _active_rebase_branch,
     _active_rebase_onto,
     _foreign_rebase_phrase,
     _foreign_rebase_reason,
     _get_fork_commit,
     _has_active_rebase,
     _has_unmerged,
+    _is_git_tree_rebase,
     _set_fork_commit,
     _stash_push_if_created,
     _worktree_status,
@@ -194,46 +197,37 @@ def _refuse_unfinished_replay(
     branch: str, cwd: Path, stash: str | None, resume_cmd: list[str]
 ) -> NoReturn:
     """The rebase stopped with no conflict but with changes present, so it cannot be skipped."""
-    # Unstaged only (worktree vs index), not `diff HEAD`: those are the files that block
-    # `git rebase --continue`, and they are the only ones the advised stash may take. A pathspec
-    # built from `diff HEAD` would also list the staged conflict resolution, so running the advice
-    # verbatim would stash it, leave index == HEAD, and empty the replay.
     files = git_lines("diff", "--name-only", cwd=cwd)
-    paths = " ".join(files) or "<file>..."
     lines = [
         f"{branch}'s rebase in {cwd} is stopped with unstaged changes that are not a conflict:",
         *(f"  {f}" for f in files),
         "`git rebase --continue` refuses while they are unstaged and `git rebase --skip` would",
-        "discard them. Move just these aside, leaving any staged conflict resolution in the index:",
-        f"    git -C {cwd} stash push -- {paths}",
+        "discard them. Save the unstaged edits separately, preserving the staged resolution.",
         f"Then re-run: {' '.join(resume_cmd)}",
     ]
     if stash:
         lines.append(f"An earlier stash from this run is also waiting: git stash apply {stash}")
-    raise TreeError(
-        "\n".join(lines),
-        code=4,
-        branches=[branch],
-        remedy=list(resume_cmd),
-    )
+    raise TreeError("\n".join(lines), code=4, branches=[branch])
 
 
 def _conflict_exit(
     child: str, parent: str, cwd: Path, stash: str | None, resume_cmd: list[str]
 ) -> NoReturn:
-    # `resume_cmd` is the exact command that resumes this cascade (always a `git tree propagate
-    # <branch>`); both the message and the machine `remedy` name it, and re-running it finishes
-    # the rebase, so the user never runs `git rebase --continue` by hand.
     files = git_lines("diff", "--name-only", "--diff-filter=U", cwd=cwd)
     lines = [f"\nCONFLICT while rebasing {child} onto {parent}"]
     if files:
         lines.append("Conflicted files:")
         lines += [f"  {f}" for f in files]
-    lines.append(f"Resolve the conflicts in {cwd} and `git add` them, then re-run:")
-    lines.append(f"    {' '.join(resume_cmd)}")
-    lines.append(
-        "git-tree finishes the rebase for you; no need to run `git rebase --continue` yourself."
-    )
+    remedy = None
+    if files and _active_rebase_branch(cwd) == child and _is_git_tree_rebase(cwd, parent):
+        remedy = resume_cmd
+        lines.append(f"Resolve the conflicts in {cwd} and `git add` them, then re-run:")
+        lines.append(f"    {shlex.join(resume_cmd)}")
+        lines.append(
+            "git-tree finishes the rebase for you; no need to run `git rebase --continue` yourself."
+        )
+    else:
+        lines.append(f"Check the rebase state in {cwd} with `git status` before continuing.")
     if stash:
         # By SHA, not `stash@{0}`: `refs/stash` is shared across the repo's worktrees, so that
         # index can point at another worktree's entry by the time this is read.
@@ -246,7 +240,7 @@ def _conflict_exit(
         branch=child,
         worktree=cwd,
         conflicted_files=files,
-        remedy=resume_cmd,
+        remedy=remedy,
     )
 
 
@@ -348,22 +342,22 @@ def _advance_branch(
     return RebaseResult("resumed", unpopped_stash=onto_live.unpopped_stash)
 
 
-def _resume_cmd(branch: str) -> list[str]:
-    """The argv that resumes a stalled cascade: always `git tree propagate <branch>`. A fresh list
-    per call, since callers surface it as a mutable `remedy`."""
-    return ["git", "tree", "propagate", branch]
+def _cascade_flags(*, no_descendants: bool, no_auto_rerere: bool) -> list[str]:
+    flags = []
+    if no_descendants:
+        flags.append("--no-descendants")
+    if no_auto_rerere:
+        flags.append("--no-auto-rerere")
+    return flags
 
 
 def _propagate_descendants(
     branch: str,
     graph: Graph,
     *,
-    auto_rerere: bool = True,
-    resume_cmd: list[str] | None = None,
+    auto_rerere: bool,
+    resume_cmd: list[str],
 ) -> list[tuple[str, str]]:
-    # `resume_cmd` is the command that resumes this cascade if a descendant conflicts (defaults
-    # to `git tree propagate <branch>`); surfaced in the conflict hint.
-    resume_cmd = resume_cmd or _resume_cmd(branch)
     descendants = graph.downstream_from(branch)
     results: list[tuple[str, str]] = []
 

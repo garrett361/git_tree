@@ -68,6 +68,12 @@ JSON contract (--json, accepted before or after any JSON-capable subcommand):
   Error: {command, ok: false, error: {kind, code, message, branches?, remedy?}}
          Conflicts add error.branch, error.worktree, error.conflicted_files
          and set error.branches.
+  error.remedy is an argv array, omitted for --dry-run and all but these cases:
+    A conflict in a git-tree rebase (exit 3): resolve and stage, then resume
+    with propagate, preserving --no-descendants and --no-auto-rerere.
+    One stale fork: rebase --fork with the same scope and rerere settings
+    (-y only if supplied), or attach --fork in the descendant's worktree.
+    Missing root remote on push with exactly one remote: set it via git config.
   Specific error.kind values (beyond the exit-code defaults above):
     input_required         interactive value required under --no-input/--json
     confirmation_required  command needs confirmation; re-run with -y/--yes

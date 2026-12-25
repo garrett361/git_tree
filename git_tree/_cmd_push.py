@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from typing import TYPE_CHECKING
 
@@ -68,10 +69,14 @@ def cmd_push(args: argparse.Namespace) -> dict | None:
     # One remote per tree, defined on the root; every branch pushes there.
     root, root_remote = _root_remote(graph, branch)
     if not root_remote:
+        remotes = git_lines("remote")
+        config = ["git", "config", f"branch.{root}.remote"]
+        remedy = [*config, remotes[0]] if len(remotes) == 1 else None
+        fix = shlex.join(remedy) if remedy else f"{shlex.join(config)} <remote>"
         raise TreeError(
-            f"root tree-branch '{root}' has no remote configured "
-            f"(set it with `git config branch.{root}.remote <remote>`)",
+            f"root tree-branch '{root}' has no remote configured (set it with `{fix}`)",
             code=4,
+            remedy=None if args.dry_run else remedy,
         )
 
     # Note: intentionally do NOT fetch here. `--force-with-lease` (no explicit

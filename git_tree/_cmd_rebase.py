@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from git_tree._display import _subtree_lines
 from git_tree._engine import (
+    _cascade_flags,
     _propagate_descendants,
     _rebase_branch,
-    _resume_cmd,
 )
 from git_tree._errors import TreeError
 from git_tree._git import (
@@ -106,9 +107,6 @@ def cmd_rebase(args: argparse.Namespace) -> None:
     target: str = args.target
     graph = discover()
     warn_graph_diagnostics(graph)
-    resume_cmd = _resume_cmd(branch)
-    if args.no_descendants:
-        resume_cmd = [*resume_cmd, "--no-descendants"]
 
     old_parent = graph.parent_of.get(branch) or _get_tree_parent(branch)
     if not old_parent:
@@ -143,6 +141,18 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         if args.fork is not None
         else _get_fork_commit(branch, old_parent, info.fork_commit if info else None)
     )
+    scope = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
+    resume_cmd = ["git", "tree", "propagate", branch, *scope]
+    flags = scope.copy()
+    if args.fork is not None:
+        flags.extend(["--fork", fork_point])
+    if args.allow_stale_fork:
+        flags.append("--allow-stale-fork")
+    if args.dry_run:
+        flags.append("--dry-run")
+    if args.yes:
+        flags.append("-y")
+    retry = ["git", "tree", "rebase", target, branch, *flags]
     commit_count = len(git_lines("rev-list", f"{fork_point}..{branch}"))
 
     descendants = graph.downstream_from(branch)
@@ -182,24 +192,26 @@ def cmd_rebase(args: argparse.Namespace) -> None:
         lines = [f"Rebasing {branch} would invalidate a rebase already in progress below it:"]
         for d, wt in stopped:
             fix = (
-                f"finish it with: git tree propagate {d}"
+                f"finish it with: {shlex.join(['git', 'tree', 'propagate', d, *scope])}"
                 if _is_git_tree_rebase(wt, graph.parent_of.get(d))
                 else "not started by git-tree: finish it or `git rebase --abort` there"
             )
             lines.append(f"  {d}  (in: {wt}) {fix}")
-        lines.append(f"\nThen re-run: git tree rebase {target} {branch}")
+        lines.append(f"\nThen re-run: {shlex.join(retry)}")
         raise TreeError("\n".join(lines), code=4, branches=[d for d, _ in stopped])
 
     _require_healthy_submodules([branch], graph)
-    _require_clean_state([branch], graph, resume_cmd)
+    _require_clean_state([branch], graph, retry)
     if descendants and not args.no_descendants:
-        _require_ready(descendants, graph, resume_cmd)
+        _require_ready(descendants, graph, retry)
     if not args.allow_stale_fork:
         # An explicit --fork is the user's answer for branch itself, so only descendants remain.
         checked = [] if args.fork is not None else [branch]
         if not args.no_descendants:
             checked += descendants
-        _require_fresh_forks(checked, graph, rebase_onto=(branch, target))
+        _require_fresh_forks(
+            checked, graph, dry_run=args.dry_run, rebase_onto=(branch, target), rebase_flags=flags
+        )
 
     print(f"Rebasing onto {target}:", file=sys.stderr)
     print(f"  {branch}  [{commit_count} commits]  (old parent: {old_parent})", file=sys.stderr)

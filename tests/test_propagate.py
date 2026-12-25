@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import shlex
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -730,37 +728,22 @@ class TestPropagateResumeScope:
         assert "A1 edits shared" in repo.git("log", "--oneline", "A1")
         assert (wt_A1 / "shared.txt").read_text() == "resolved"
 
-    def test_following_the_printed_advice_keeps_the_commit(self, repo: RepoHelper) -> None:
-        """The command the refusal prints has to be safe to run verbatim.
-
-        The test above stashes only the unrelated path, which is not what the tool tells you to
-        do. `propagate` is documented as the single runnable resume and `--json` ships the same
-        advice as a `remedy` argv, so an agent runs it with no human in the loop.
-        """
+    def test_unstaged_edit_over_resolution_has_no_remedy(self, repo: RepoHelper) -> None:
         _wt_A, wt_A1, _wt_S = self._tree(repo, sibling_conflicts=False)
         with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
 
         (wt_A1 / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_A1)
-        (wt_A1 / "a-only.txt").write_text("work in progress")
-
+        (wt_A1 / "shared.txt").write_text("work in progress")
         with pytest.raises(TreeError) as exc:
             cmd_propagate(_ns(branch="A"))
 
-        # Take the command out of the message rather than hardcoding it, so this tracks whatever
-        # the tool actually advises.
-        advice = next((ln for ln in exc.value.message.splitlines() if "stash push" in ln), None)
-        assert advice, f"the refusal named no stash command:\n{exc.value.message}"
-        subprocess.run(
-            shlex.split(advice[advice.index("git ") :]),
-            cwd=wt_A1,
-            check=True,
-            capture_output=True,
-        )
-        cmd_propagate(_ns(branch="A"))
-
-        assert "A1 edits shared" in repo.git("log", "--oneline", "A1")
+        assert exc.value.code == 4
+        assert exc.value.remedy is None
+        assert "stash push" not in exc.value.message
+        assert repo.git("show", ":shared.txt", cwd=wt_A1) == "resolved"
+        assert (wt_A1 / "shared.txt").read_text() == "work in progress"
 
     def test_resume_covers_named_branch_whole_subtree(self, repo: RepoHelper) -> None:
         # Resuming `propagate R` finishes the stuck child AND propagates the other drifted child.

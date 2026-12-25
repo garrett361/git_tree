@@ -188,13 +188,19 @@ def _require_ready(branches: list[str], graph: Graph, resume_cmd: list[str]) -> 
 
 
 def _require_fresh_forks(
-    branches: list[str], graph: Graph, *, rebase_onto: tuple[str, str] | None = None
+    branches: list[str],
+    graph: Graph,
+    *,
+    dry_run: bool,
+    rebase_onto: tuple[str, str] | None = None,
+    rebase_flags: list[str] | None = None,
 ) -> None:
     """Refuse a cascade that would replay any of `branches` from a stale fork (see
     `_stale_fork_boundary`), before anything is rewritten. `rebase_onto=(branch, target)` names
     the branch `git tree rebase` is moving, so its remedy is `rebase --fork` rather than the
     `attach --fork` every other branch gets. `--allow-stale-fork` skips this gate."""
     stale: list[str] = []
+    remedy = None
     lines = ["These branches would replay from a stale fork:"]
     for b in branches:
         parent = graph.parent_of.get(b)
@@ -211,10 +217,13 @@ def _require_fresh_forks(
         replay_fixed = len(git_lines("rev-list", f"{boundary}..{b}"))
         copies = replay_now - replay_fixed
         if rebase_onto and rebase_onto[0] == b:
-            fix = f"git tree rebase {rebase_onto[1]} {b} --fork {boundary}"
+            remedy = ["git", "tree", "rebase", rebase_onto[1], b, "--fork", boundary]
+            remedy.extend(rebase_flags or [])
+            fix = shlex.join(remedy)
         else:
-            where = f"-C {shlex.quote(str(info.worktree))} " if info and info.worktree else ""
-            fix = f"git {where}tree attach {parent} --fork {boundary}, then re-run"
+            assert info and info.worktree
+            remedy = ["git", "-C", str(info.worktree), "tree", "attach", parent, "--fork", boundary]
+            fix = f"{shlex.join(remedy)}, then re-run"
         lines += [
             f"  {b}: its first {copies} commits copy commits {parent} already has, so the "
             f"replay would be {replay_now} commits instead of {replay_fixed}.",
@@ -223,7 +232,13 @@ def _require_fresh_forks(
     if not stale:
         return
     lines.append("\nIf this is a false alarm, re-run with --allow-stale-fork.")
-    raise TreeError("\n".join(lines), code=4, kind=ErrorKind.STALE_FORK, branches=stale)
+    raise TreeError(
+        "\n".join(lines),
+        code=4,
+        kind=ErrorKind.STALE_FORK,
+        branches=stale,
+        remedy=remedy if len(stale) == 1 and not dry_run else None,
+    )
 
 
 def _require_healthy_submodules(branches: list[str], graph: Graph) -> None:
