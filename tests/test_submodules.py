@@ -746,10 +746,55 @@ class TestSubmodulePaths:
 class TestForceRemoveWorktree:
     """Coverage gaps #4, #5: _force_remove_worktree fallback and failure paths."""
 
+    def test_refuses_main_worktree(self, repo: RepoHelper, monkeypatch) -> None:
+        repo.branch("child", parent="main")
+        repo.checkout("child")
+        monkeypatch.chdir(repo.worktree("main"))
+        refs = repo.git("show-ref")
+
+        with pytest.raises(TreeError) as exc:
+            _force_remove_worktree(repo.work, "child")
+
+        assert exc.value.code == 1
+        assert str(repo.work) in exc.value.message
+        assert repo.git("show-ref") == refs
+
+    @pytest.mark.parametrize(
+        "case", ["wrong-branch", "unregistered", "git-directory", "git-symlink", "locked"]
+    )
+    def test_refuses_unsafe_fallback(self, repo: RepoHelper, case: str) -> None:
+        repo.branch("child", parent="main")
+        wt = repo.worktree("child")
+        if case == "unregistered":
+            wt = wt.rename(wt.with_name("unregistered"))
+        if case == "locked":
+            repo.git("worktree", "lock", str(wt))
+        if case == "git-directory":
+            (wt / ".git").unlink()
+            (wt / ".git").mkdir()
+        elif case == "git-symlink":
+            target = wt.parent / "git-file"
+            target.write_text("garbage\n")
+            (wt / ".git").unlink()
+            (wt / ".git").symlink_to(target)
+        else:
+            (wt / ".git").write_text("garbage\n")
+        repo.dirty(cwd=wt)
+
+        with pytest.raises(TreeError) as exc:
+            _force_remove_worktree(wt, "main" if case == "wrong-branch" else "child")
+
+        assert exc.value.code == 1
+        assert str(wt) in exc.value.message
+        assert (wt / "dirty.txt").read_text() == "dirty"
+
     def test_fallback_rmtree_when_git_remove_fails(self, repo: RepoHelper, tmp_path) -> None:
-        """Gap #4: stage-1 fails, falls through to rmtree + prune."""
+        """Fallback deregisters only the target, even with another worktree missing."""
         repo.branch("child", parent="main")
         wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo.branch("other")
+        other = repo.worktree("other")
+        shutil.rmtree(other)
 
         # Corrupt the worktree's .git file so `git worktree remove --force` fails
         (wt / ".git").unlink()
@@ -757,31 +802,28 @@ class TestForceRemoveWorktree:
 
         _force_remove_worktree(wt, "child")
         assert not wt.exists()
+        worktrees = repo.git("worktree", "list", "--porcelain")
+        assert str(wt) not in worktrees
+        assert str(other) in worktrees
 
-    def test_raises_when_worktree_still_registered(
-        self, repo: RepoHelper, tmp_path, monkeypatch
-    ) -> None:
-        """Gap #5: worktree remains in git's list after all stages — raises TreeError."""
+    def test_raises_when_worktree_still_registered(self, repo: RepoHelper) -> None:
+        if os.geteuid() == 0:
+            pytest.skip("root ignores directory permissions")
         repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        wt = repo.worktree("child")
+        gitdir = Path(repo.git("rev-parse", "--absolute-git-dir", cwd=wt))
+        (wt / ".git").write_text("garbage\n")
+        gitdir.chmod(0o500)
+        try:
+            with pytest.raises(TreeError) as exc:
+                _force_remove_worktree(wt, "child")
+        finally:
+            gitdir.chmod(0o700)
 
-        # Fail stage 1 and neuter stage 2, so the registration survives to the verify stage.
-        import git_tree._git as git_mod
-
-        original_git_echo_ok = git_mod.git_echo_ok
-
-        def fake_git_echo_ok(*args, **kwargs):
-            if args and args[0] == "worktree" and len(args) > 1 and args[1] == "remove":
-                return False
-            return original_git_echo_ok(*args, **kwargs)
-
-        monkeypatch.setattr(git_mod, "git_echo_ok", fake_git_echo_ok)
-        monkeypatch.setattr(shutil, "rmtree", lambda p: None)  # Don't actually delete
-
-        with pytest.raises(TreeError) as exc:
-            _force_remove_worktree(wt, "child")
         assert exc.value.code == 1
         assert "Could not fully deregister" in exc.value.message
+        assert not wt.exists()
+        assert str(wt) in repo.git("worktree", "list", "--porcelain")
 
 
 class TestRebuildCwdGuard:

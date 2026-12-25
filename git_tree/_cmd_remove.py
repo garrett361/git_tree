@@ -15,7 +15,7 @@ from git_tree._git import (
     current_branch,
 )
 from git_tree._graph import discover, warn_graph_diagnostics
-from git_tree._guards import _remove_blocking_dirt
+from git_tree._guards import _refuse_main_worktree, _remove_blocking_dirt
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -35,7 +35,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
         "--force",
         action="store_true",
         help="Remove even if a worktree or its submodules have uncommitted changes or a rebase "
-        "is in progress",
+        "is in progress. Never remove a subtree containing the main worktree",
     )
 
 
@@ -77,7 +77,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
             header="Select a tree-branch to remove (its worktree + subtree)",
         )
 
-    # Only non-root tree-branches: this never touches a tree's trunk / main worktree.
+    # Only non-root tree-branches: this never touches a tree's trunk.
     if target not in graph.parent_of:
         raise TreeError(
             f"{target} is not a removable tree-branch — it has no tree-parent "
@@ -86,6 +86,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
         )
 
     subtree = [target] + graph.downstream_from(target)  # parents-first
+    _refuse_main_worktree(subtree, graph)
 
     if cur in subtree:
         raise TreeError(
@@ -96,9 +97,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
 
     force = args.force
 
-    # cwd guard: force-removal deletes the directory outright (bypassing git's "can't delete the
-    # tree you're standing in" protection), and a following `git worktree prune` from a deleted
-    # cwd errors. Refuse if the shell is inside any worktree being removed.
+    # Refuse if the shell is inside any worktree being removed.
     try:
         cwd = Path.cwd().resolve()
         inside = [

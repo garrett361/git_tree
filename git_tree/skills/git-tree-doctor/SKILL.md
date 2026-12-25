@@ -105,6 +105,8 @@ the named path, rescue anything they want, and only then re-run with `--force`, 
 exactly what the refusal described. It also refuses if your shell is inside the target worktree,
 so `cd` out first.
 
+`rebuild` and `remove` always refuse the main worktree, even with `--force`. Check out another branch there first. To use `rebuild`, the target branch needs a linked worktree.
+
 ## `rebase_in_progress: true`
 
 Two cases, distinguished by what git-tree says when you re-run the cascade:

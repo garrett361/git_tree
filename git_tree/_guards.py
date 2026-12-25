@@ -31,6 +31,17 @@ if TYPE_CHECKING:
     from git_tree._graph import Graph
 
 
+def _refuse_main_worktree(branches: list[str], graph: Graph) -> None:
+    for branch in branches:
+        if graph.main_worktree and graph.worktree_of.get(branch) == graph.main_worktree:
+            raise TreeError(
+                f"{branch} is checked out in the main worktree ({graph.main_worktree}). "
+                "Check out another branch in the main worktree first.",
+                code=4,
+                branches=[branch],
+            )
+
+
 def _remove_blocking_dirt(wt: Path) -> bool:
     """True if worktree `wt` — or any submodule at any depth — has uncommitted work that a
     force-removal (`shutil.rmtree`) would irreversibly delete.

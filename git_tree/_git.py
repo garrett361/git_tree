@@ -592,25 +592,35 @@ def _init_submodules_or_warn(path: str) -> None:
         )
 
 
-def _force_remove_worktree(path: Path, branch: str) -> None:
-    """Remove a worktree by any means necessary.
+def _worktree_entries() -> list[list[str]]:
+    """Return porcelain records in Git's order, with the main worktree first."""
+    porcelain = git("worktree", "list", "--porcelain", "-z")
+    return [entry.split("\0") for entry in porcelain.rstrip("\0").split("\0\0")]
 
-    Stage 1: git worktree remove --force
-    Stage 2: shutil.rmtree + git worktree prune
-    Stage 3: verify gone from git worktree list
-    """
-    if git_echo_ok("worktree", "remove", "--force", str(path)):
+
+def _force_remove_worktree(path: Path, branch: str) -> None:
+    """Fall back to manual deletion only for a verified linked worktree."""
+    result = git_echo("worktree", "remove", "--force", str(path))
+    if result.returncode == 0:
         return
     try:
-        if path.exists():
-            shutil.rmtree(path)
-    except OSError as err:
+        main, *linked = _worktree_entries()
+        target = f"worktree {path}"
+        entry = next((record for record in linked if record[0] == target), None)
+        if entry is None:
+            cause = result.stderr.strip() or "no linked worktree registration"
+            raise TreeError(f"Could not remove worktree {path}: {cause}")
+        dot_git = path / ".git"
+        if (
+            main[0] == target
+            or f"branch refs/heads/{branch}" not in entry
+            or any(field.startswith(("locked", "prunable")) for field in entry)
+            or dot_git.is_symlink()
+            or not dot_git.is_file()
+        ):
+            raise TreeError(f"Could not verify {path} as an unlocked linked worktree for {branch}.")
+        shutil.rmtree(path)
+    except (OSError, subprocess.CalledProcessError, UnicodeError) as err:
         raise TreeError(f"Could not remove worktree {path}: {err}") from err
-    git_echo("worktree", "prune")
-    # Verify it's no longer registered
-    porcelain = git("worktree", "list", "--porcelain")
-    if any(line == f"branch refs/heads/{branch}" for line in porcelain.splitlines()):
-        raise TreeError(
-            f"Could not fully deregister worktree for {branch}. "
-            f"Manual cleanup may be needed in .git/worktrees/.",
-        )
+    if not git_echo_ok("worktree", "remove", str(path)):
+        raise TreeError(f"Could not fully deregister worktree {path} for {branch}.")

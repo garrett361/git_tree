@@ -12,13 +12,13 @@ from git_tree._git import (
     _force_remove_worktree,
     _has_active_rebase_safe,
     _init_submodules,
+    _worktree_entries,
     _worktree_status,
-    git,
     git_echo_ok,
     git_ok,
 )
 from git_tree._graph import discover, warn_graph_diagnostics
-from git_tree._guards import _remove_blocking_dirt
+from git_tree._guards import _refuse_main_worktree, _remove_blocking_dirt
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -33,10 +33,8 @@ def _prunable_worktree_path(branch: str) -> Path | None:
     Its directory was deleted (rm -rf'd) without `git worktree prune`, so `discover()`
     drops it and the branch looks worktree-less. `cmd_rebuild` uses this to point the user
     at recovery rather than a bare "nothing to rebuild"."""
-    porcelain = git("worktree", "list", "--porcelain")
-    for entry in porcelain.split("\n\n"):
-        lines = entry.splitlines()
-        if not any(line == f"branch refs/heads/{branch}" for line in lines):
+    for lines in _worktree_entries():
+        if f"branch refs/heads/{branch}" not in lines:
             continue
         if not any(line.startswith("prunable") for line in lines):
             continue
@@ -55,7 +53,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
         "--force",
         action="store_true",
         help="Rebuild even if the worktree or its submodules have uncommitted changes, a rebase "
-        "is in progress, or the worktree is too broken to inspect",
+        "is in progress, or the worktree is too broken to inspect. Never rebuild the main worktree",
     )
     p.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
 
@@ -91,6 +89,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
             code=5,
         )
 
+    _refuse_main_worktree([target], graph)
     info = graph.branches.get(target)
     if not info or not info.worktree:
         stale = _prunable_worktree_path(target)

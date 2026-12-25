@@ -55,7 +55,7 @@ Submodule readers live in `_git.py` and pre-flight gates in `_guards.py`:
 - `_require_healthy_submodules` runs before `_require_clean_state` in `propagate` and `rebase` because `git status` crashes on a corrupted submodule.
 - `_require_initialized_submodules` guards `split --child` (the one path that runs `git reset --hard` in an existing worktree) and also runs before `git status`. It refuses only when `submodule.recurse` is true, inspecting the gitlinks recorded by the target commit (`_gitlink_paths`) rather than `.gitmodules` on disk: a submodule added by the target is invisible on disk, one dropped by the target needs no recursion, and an unchanged uninitialized gitlink still aborts `reset --hard` after partly rewriting the index and worktree. A missing `.git` suggests `git submodule update --init --recursive`; an unresolvable `.git` suggests `git tree rebuild`, because `init` can fail on a half-created gitdir.
 - `_init_submodules` and `_init_submodules_or_warn` populate submodules after worktree creation, since `git worktree add` never populates submodules on any git version. `branch` and `split` warn on failure (skippable with `--no-submodule-init`); `rebuild` raises because repairing submodule health is why it ran.
-- `_force_remove_worktree` performs multi-stage removal (`git worktree remove`, then `shutil.rmtree` plus `git worktree prune`, then verification).
+- `remove` and `rebuild` refuse the main worktree before confirmation. If `git worktree remove --force` fails, `_force_remove_worktree` checks for an unlocked linked registration matching the path and branch and a regular `.git` file before calling `shutil.rmtree`. A second `git worktree remove <path>` clears just that registration.
 
 ## 6. Commands
 

@@ -27,6 +27,49 @@ def _no_confirm(_message: str) -> bool:
 
 
 class TestRemove:
+    @pytest.mark.parametrize("command", ["remove", "rebuild"])
+    @pytest.mark.parametrize("flags", [[], ["-y"], ["--force"], ["--force", "-y"]])
+    def test_refuses_main_worktree_before_confirmation(
+        self, repo: RepoHelper, monkeypatch, capsys, command, flags
+    ) -> None:
+        repo.branch("A", parent="main")
+        repo.checkout("A")
+        repo.commit("work.txt", "keep this")
+        monkeypatch.chdir(repo.worktree("main"))
+        refs = repo.git("show-ref")
+        worktrees = repo.git("worktree", "list", "--porcelain")
+
+        with pytest.raises(SystemExit) as exc:
+            main([command, "A", *flags])
+
+        assert exc.value.code == 4
+        error = capsys.readouterr().err
+        assert "Check out another branch in the main worktree first" in error
+        assert str(repo.work) in error
+        assert (repo.work / "work.txt").read_text() == "keep this"
+        assert repo.git("show-ref") == refs
+        assert repo.git("worktree", "list", "--porcelain") == worktrees
+        assert discover().parent_of["A"] == "main"
+
+    def test_main_worktree_in_subtree_blocks_all_removals(
+        self, repo: RepoHelper, monkeypatch
+    ) -> None:
+        repo.branch("A", parent="main")
+        repo.branch("B", parent="A")
+        repo.branch("C", parent="B")
+        repo.checkout("B")
+        monkeypatch.chdir(repo.worktree("main"))
+        repo.worktree("A")
+        repo.worktree("C")
+        worktrees = repo.git("worktree", "list", "--porcelain")
+
+        with pytest.raises(SystemExit) as exc:
+            main(["remove", "A", "--force", "-y"])
+
+        assert exc.value.code == 4
+        assert repo.git("worktree", "list", "--porcelain") == worktrees
+        assert discover().parent_of == {"A": "main", "B": "A", "C": "B"}
+
     def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.branch("A", parent="main")
         wt = repo.worktree("A", str(tmp_path / "wt-A"))
@@ -278,21 +321,12 @@ class TestRemoveDisclosesIgnoredFiles:
 class TestRemoveLockedWorktree:
     @pytest.mark.xfail(
         strict=True,
-        reason="git escalates in two steps, unclean needs --force and locked needs --force twice, "
-        "but _force_remove_worktree passes it once, so on a locked worktree stage 1 fails and the "
-        "unconditional shutil.rmtree deletes it anyway. Fix: gate on the lock in cmd_remove "
-        "alongside dirt and mid-rebase, and have stage 1 pass --force twice under --force so git "
-        "does the removal instead of falling through to rmtree.",
+        reason="A locked worktree stops removal only at the fallback (exit 1), after other "
+        "worktrees may already be gone. Gate on the lock in cmd_remove alongside dirt and "
+        "mid-rebase (exit 4), and pass --force twice to git under --force.",
     )
     def test_locked_worktree_is_not_removed(self, repo: RepoHelper, tmp_path) -> None:
-        """`git worktree lock` is git's do-not-remove marker and must gate removal.
-
-        git escalates in two steps: an unclean worktree needs `--force`, a locked one needs
-        `--force` twice. git-tree passes it once, so on a locked worktree stage 1 fails and
-        stage 2 `shutil.rmtree`s the directory anyway. The lock does not merely fail to protect,
-        it diverts removal off git's bookkeeping-aware path onto the blind one, and its documented
-        use (a worktree on a share that is not always mounted) is the worst case for that.
-        """
+        """A worktree lock must block removal before any worktree is removed."""
         repo.branch("A", parent="main")
         wt = repo.worktree("A", str(tmp_path / "wt-A"))
         repo.git("worktree", "lock", "--reason", "on a network share", str(wt))
@@ -308,7 +342,7 @@ class TestRemoveLockedWorktree:
 
 class TestRemoveUndeletableWorktree:
     def test_rmtree_failure_still_reports_an_envelope(
-        self, repo: RepoHelper, tmp_path, capsys
+        self, repo: RepoHelper, tmp_path, capsys, monkeypatch
     ) -> None:
         """Every other failure in agent mode arrives as one JSON envelope on stdout.
 
@@ -318,6 +352,7 @@ class TestRemoveUndeletableWorktree:
         """
         if os.geteuid() == 0:
             pytest.skip("root ignores directory permissions")
+        monkeypatch.setenv("LC_ALL", "C")
         repo.branch("A", parent="main")
         wt = repo.worktree("A", str(tmp_path / "wt-A"))
         sealed = wt / "sealed"
@@ -332,6 +367,7 @@ class TestRemoveUndeletableWorktree:
             assert envelope["ok"] is False
             assert envelope["error"]["code"] == 1
             assert str(wt) in envelope["error"]["message"]
+            assert "Permission denied" in envelope["error"]["message"]
         finally:
             sealed.chmod(0o700)
 

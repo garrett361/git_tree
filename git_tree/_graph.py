@@ -15,6 +15,7 @@ from git_tree._git import (
     _branch_remote,
     _get_fork_commit,
     _resolve_commit,
+    _worktree_entries,
     all_branch_names,
     git,
     git_lines,
@@ -98,6 +99,7 @@ class Graph:
     # Worktree path per branch for every worktree git knows about, roots included (roots
     # have no BranchInfo, so this is the only place their worktree is recorded).
     worktree_of: dict[str, Path] = field(default_factory=dict)
+    main_worktree: Path | None = None
     # Diagnostics surfaced by discover(): dependency cycles (each a node list) and
     # branches whose configured tree-parent no longer exists.
     cycles: list[list[str]] = field(default_factory=list)
@@ -178,16 +180,14 @@ def discover() -> Graph:
 
     worktree_map: dict[str, Path] = {}
     detached_worktrees: list[Path] = []
-    porcelain = git("worktree", "list", "--porcelain")
-    # Records are separated by a blank line. Parse each independently so the `prunable`
-    # marker (which git emits *after* the branch/detached line) is known before we decide
-    # what to do with the entry.
-    for entry in porcelain.split("\n\n"):
+    # Parse the whole record before deciding whether to keep it: git emits the `prunable`
+    # marker after the branch/detached line.
+    for index, entry in enumerate(_worktree_entries()):
         path: Path | None = None
         branch_name: str | None = None
         detached = False
         prunable = False
-        for line in entry.splitlines():
+        for line in entry:
             if line.startswith("worktree "):
                 path = Path(line.split(" ", 1)[1])
             elif line.startswith("branch refs/heads/"):
@@ -202,6 +202,8 @@ def discover() -> Graph:
         # degrades to "no worktree", which surfaces a clean error downstream.
         if path is None or prunable:
             continue
+        if index == 0:
+            graph.main_worktree = path
         if branch_name is not None:
             worktree_map[branch_name] = path
         elif detached:
