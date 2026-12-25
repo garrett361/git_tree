@@ -32,8 +32,8 @@ This puts `git-tree` on PATH in an isolated venv; git auto-discovers it as `git 
 Optional one-time setup for the man page (so `git tree --help` works; otherwise use `git tree -h`) and the bundled [Agent Skills](https://agentskills.io):
 
 ```sh
-git tree manpage --install   # writes ~/.local/share/man/man1/git-tree.1
-git tree skills --install    # symlinks bundled skills into ~/.claude/skills and ~/.agents/skills
+git tree install manpage     # writes ~/.local/share/man/man1/git-tree.1
+git tree install skills      # symlinks bundled skills into ~/.claude/skills and ~/.agents/skills
 ```
 
 Run `git tree skills` to list the bundled skills and their destinations. Skills install at user scope (every repo) as symlinks and refuse to overwrite paths git-tree did not create.
@@ -45,7 +45,7 @@ Run `git tree -h` for the full command list and JSON contract, and `git tree <cm
 - **Inspect**: `git tree` shows branch status across the tree; `log` shows a `git log` graph for the tree.
 - **Shape**: `branch` creates or adopts a child branch with a worktree; `split` splits the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
 - **Cascade and push**: `propagate` cascades a branch's changes to its descendants (and resumes after a conflict); `rebase` reparents a branch onto a new base, rebases it there, and cascades; `push` force-pushes a branch and its descendants with lease checks.
-- **Tooling**: `skills`, `manpage`, and `completions` handle bundled agent skills, the man page, and shell completions. Diagnostics (echoed git commands, previews, prompts, warnings, errors) always go to stderr; scripts and AI agents can pass `--json` on any command except `log`, `manpage`, and `completions` for one JSON object on stdout.
+- **Tooling**: `install`, `skills`, `manpage`, and `completions` install or list bundled agent skills and the man page, and emit shell completions. Diagnostics (echoed git commands, previews, prompts, warnings, errors) always go to stderr; scripts and AI agents can pass `--json` on any command except `log`, `manpage`, and `completions` for one JSON object on stdout.
 
 > [!WARNING]
 > These commands touch more than the current branch:

@@ -236,15 +236,28 @@ class TestManpage:
         assert "'" not in out
         assert "`" not in out
 
-    def test_install_writes_file_and_reports_path(self, capsys, tmp_path) -> None:
-        man_dir = tmp_path / "man1"
-        main(["manpage", "--install", "--dir", str(man_dir)])
-        dest = man_dir / "git-tree.1"
-        assert dest.is_file()
-        assert dest.read_text().startswith(".TH GIT-TREE 1\n")
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["manpage", "--install"],
+            ["manpage", "--dir", "/tmp"],
+            ["manpage", "--install", "--json"],
+            ["manpage", "--dir", "/tmp", "--json"],
+        ],
+    )
+    def test_manpage_rejects_install_and_dir_flags(self, argv: list[str], capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2
         captured = capsys.readouterr()
-        assert captured.out == ""
-        assert str(dest) in captured.err
+        if "--json" in argv:
+            env = json.loads(captured.out)
+            assert env["command"] == "manpage"
+            assert env["ok"] is False
+            assert env["error"]["kind"] == "usage"
+            assert env["error"]["code"] == 2
+        else:
+            assert captured.out == ""
 
     def test_output_deterministic_across_columns(self, capsys, monkeypatch) -> None:
         # argparse wraps usage/options to COLUMNS; the man page must pin width so its content
@@ -309,6 +322,10 @@ class TestCompletionGeneration:
         assert "compgen -d" in self._arm(bash, "branch")
         assert ":shell:(zsh bash)" in self._arm(zsh, "completions")
         assert 'compgen -W "zsh bash"' in self._arm(bash, "completions")
+        assert ":target:(skills manpage)" in self._arm(zsh, "install")
+        assert "_directories" in self._arm(zsh, "install")
+        assert 'compgen -W "skills manpage"' in self._arm(bash, "install")
+        assert "_directories" in self._arm(zsh, "skills")
 
     def test_yes_flag_uses_the_zsh_exclusion_group(self) -> None:
         zsh = _render_completions(_build_parser(), "zsh")
@@ -332,9 +349,10 @@ class TestCompletionGeneration:
         assert "Don'\\''t create a worktree" in zsh  # split --no-worktree option description
 
     def test_argless_subcommand_gets_no_arm(self) -> None:
-        # `log` has only universal flags, so like the old hand-written script it needs no case arm.
         for shell in ("zsh", "bash"):
-            assert "\n        log)\n" not in _render_completions(_build_parser(), shell)
+            script = _render_completions(_build_parser(), shell)
+            assert "\n        log)\n" not in script
+            assert "\n        manpage)\n" not in script
 
     def test_arms_reference_only_real_subcommands(self) -> None:
         names = set(_subparsers())
@@ -459,8 +477,15 @@ class TestHelpCompleteness:
         push_help = subs["push"].format_help()
         assert "skipped" in push_help and "ancestor_not_pushed" in push_help
 
-        skills_help = subs["skills"].format_help()
+        skills_help = " ".join(subs["skills"].format_help().split())
         assert "destinations" in skills_help and "occupied by another skill" in skills_help
+        assert "--install" not in skills_help
+
+        install_help = subs["install"].format_help()
+        assert "skills" in install_help and "manpage" in install_help and "--dir" in install_help
+
+        manpage_help = subs["manpage"].format_help()
+        assert "--install" not in manpage_help and "--dir" not in manpage_help
 
 
 class TestFlagScoping:
@@ -500,7 +525,9 @@ class TestFlagScoping:
             else:
                 assert "-y, --yes" not in help_text
 
-    @pytest.mark.parametrize("subcmd", ["propagate", "skills", "log", "manpage", "completions"])
+    @pytest.mark.parametrize(
+        "subcmd", ["propagate", "install", "skills", "log", "manpage", "completions"]
+    )
     def test_all_with_subcommand_exits_2(self, subcmd: str) -> None:
         pos = _required_positionals(_subparsers()[subcmd])
         with pytest.raises(SystemExit) as exc:

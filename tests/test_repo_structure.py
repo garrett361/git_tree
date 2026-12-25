@@ -19,10 +19,12 @@ RANK = {
     "_render": 0,
     "_git": 1,
     "_prompt": 1,
+    "_skills": 1,
     "_graph": 2,
     "_display": 3,
     "_guards": 3,
     "_engine": 3,
+    "_cmd_install": 4,
     "_cmd_skills": 4,
     "_cmd_tree": 4,
     "_cmd_branch": 4,
@@ -130,8 +132,8 @@ def test_no_command_module_imports_another_command_module() -> None:
     assert not violations, (
         "command modules must not import each other: "
         + "; ".join(violations)
-        + ". A helper two commands share belongs in _guards or _engine, which is what keeps the "
-        "command layer flat."
+        + ". A helper two commands share belongs below L4 (such as _guards, _engine, or _skills), "
+        "which is what keeps the command layer flat."
     )
 
 

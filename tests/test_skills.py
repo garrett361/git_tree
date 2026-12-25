@@ -4,12 +4,15 @@ import argparse
 import json
 import re
 import shlex
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from git_tree._cmd_skills import _bundled_skills
+from git_tree._skills import _bundled_skills
 from git_tree.cli import _build_parser, main
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 SKILL_NAMES = {
     "git-tree-land",
@@ -21,134 +24,52 @@ SKILL_NAMES = {
 }
 
 
-def _foreign_skill(path: Path) -> None:
-    """A skill directory at `path` that git-tree did not install."""
-    path.mkdir(parents=True)
-    (path / "SKILL.md").write_text("---\nname: someone-elses\ndescription: not ours\n---\n\nhi\n")
-
-
-class TestInstall:
-    def test_symlinks_resolve_to_the_bundled_directories(self, capsys, tmp_path) -> None:
-        main(["skills", "--install", "--dir", str(tmp_path)])
-        for source in _bundled_skills():
-            dest = tmp_path / source.name
-            assert dest.is_symlink()
-            assert dest.resolve() == source.resolve()
-            assert (dest / "SKILL.md").is_file()
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "Installed" in captured.err
-
-    def test_reinstall_is_idempotent(self, capsys, tmp_path) -> None:
-        main(["skills", "--install", "--dir", str(tmp_path)])
-        capsys.readouterr()
-        main(["skills", "--install", "--dir", str(tmp_path)])
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "Updated" in captured.err
-        for source in _bundled_skills():
-            assert (tmp_path / source.name).resolve() == source.resolve()
-
-    def test_install_returns_a_bare_envelope(self, capsys, tmp_path) -> None:
-        main(["--json", "skills", "--install", "--dir", str(tmp_path)])
-        assert json.loads(capsys.readouterr().out) == {"command": "skills", "ok": True}
-
+class TestSkillsListing:
     def test_listing_reports_state_per_destination(self, capsys, tmp_path) -> None:
         main(["--json", "skills", "--dir", str(tmp_path)])
         before = json.loads(capsys.readouterr().out)
+        assert before["command"] == "skills"
+        assert before["ok"] is True
+        assert set(before["skills"]) == SKILL_NAMES
         assert {d["state"] for d in before["destinations"]} == {"not installed"}
 
-        main(["skills", "--install", "--dir", str(tmp_path)])
+        main(["install", "skills", "--dir", str(tmp_path)])
         capsys.readouterr()
         main(["--json", "skills", "--dir", str(tmp_path)])
         after = json.loads(capsys.readouterr().out)
+        assert set(after["skills"]) == SKILL_NAMES
         assert {d["state"] for d in after["destinations"]} == {"installed"}
         assert {d["skill"] for d in after["destinations"]} == SKILL_NAMES
 
-    def test_installs_into_both_harness_directories_by_default(self, monkeypatch, tmp_path) -> None:
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        main(["skills", "--install"])
-        for parent in (tmp_path / ".claude/skills", tmp_path / ".agents/skills"):
-            for source in _bundled_skills():
-                assert (parent / source.name).resolve() == source.resolve()
-
-    def test_unwritable_destination_reports_what_landed(
-        self, capsys, monkeypatch, tmp_path
-    ) -> None:
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        (tmp_path / ".agents").write_text("not a directory")
-        with pytest.raises(SystemExit) as exc:
-            main(["skills", "--install"])
-        assert exc.value.code == 1
-        err = capsys.readouterr().err
-        assert "Installed before the failure" in err
-        for name in SKILL_NAMES:
-            assert str(tmp_path / ".claude/skills" / name) in err
-
-    def test_filesystem_failure_is_an_error_envelope_not_a_traceback(
-        self, capsys, tmp_path
-    ) -> None:
-        """Every filesystem failure funnels through one guard in `cmd_skills`, so one case
-        (a --dir that is a file) covers the unreadable-parent and bad-`~` cases too."""
-        target = tmp_path / "afile"
-        target.write_text("x")
-        with pytest.raises(SystemExit) as exc:
-            main(["--json", "skills", "--install", "--dir", str(target)])
-        assert exc.value.code == 1
-        env = json.loads(capsys.readouterr().out)
-        assert env["ok"] is False
-        assert env["error"]["kind"] == "error"
-
-
-class TestOwnership:
-    @pytest.mark.parametrize("old_clone_exists", [True, False], ids=["moved", "deleted"])
-    def test_link_from_a_relocated_package_is_still_ours(self, tmp_path, old_clone_exists) -> None:
-        """A symlink git-tree wrote stays recognizable after the package moves, dangling or not.
-
-        Exact-path ownership would disown these and refuse to reinstall over them.
-        """
-        dest_dir = tmp_path / "dest"
-        dest_dir.mkdir()
-        for source in _bundled_skills():
-            old = tmp_path / "old-clone" / "git_tree" / "skills" / source.name
-            if old_clone_exists:
-                old.mkdir(parents=True)
-            (dest_dir / source.name).symlink_to(old, target_is_directory=True)
-
-        main(["skills", "--install", "--dir", str(dest_dir)])
-        for source in _bundled_skills():
-            assert (dest_dir / source.name / "SKILL.md").is_file()
-
-
-class TestRefusesToClobber:
-    def test_foreign_entry_is_refused(self, capsys, tmp_path) -> None:
+    def test_listing_reports_foreign_entry(self, capsys, tmp_path) -> None:
         foreign = tmp_path / "git-tree-land"
-        _foreign_skill(foreign)
-        with pytest.raises(SystemExit) as exc:
-            main(["skills", "--install", "--dir", str(tmp_path)])
-        assert exc.value.code == 4
-        assert str(foreign) in capsys.readouterr().err
+        foreign.mkdir()
+        main(["--json", "skills", "--dir", str(tmp_path)])
+        data = json.loads(capsys.readouterr().out)
+        states = {d["skill"]: d["state"] for d in data["destinations"]}
+        assert states["git-tree-land"] == "occupied by another skill"
+        assert states["git-tree-doctor"] == "not installed"
 
-    def test_symlink_pointing_outside_the_package_is_refused(self, tmp_path) -> None:
-        elsewhere = tmp_path / "elsewhere"
-        _foreign_skill(elsewhere)
-        dest_dir = tmp_path / "dest"
-        dest_dir.mkdir()
-        (dest_dir / "git-tree-land").symlink_to(elsewhere, target_is_directory=True)
-        with pytest.raises(SystemExit) as exc:
-            main(["skills", "--install", "--dir", str(dest_dir)])
-        assert exc.value.code == 4
-        assert (dest_dir / "git-tree-land").resolve() == elsewhere.resolve()
+    def test_human_listing_points_to_install_skills(self, capsys, tmp_path) -> None:
+        main(["skills", "--dir", str(tmp_path)])
+        captured = capsys.readouterr()
+        assert "Install with: git tree install skills" in captured.out
+        assert captured.err == ""
 
-    def test_nothing_is_written_when_one_destination_conflicts(self, tmp_path) -> None:
-        foreign = tmp_path / "git-tree-land"
-        _foreign_skill(foreign)
-        original = (foreign / "SKILL.md").read_text()
-        with pytest.raises(SystemExit):
-            main(["skills", "--install", "--dir", str(tmp_path)])
-        assert (foreign / "SKILL.md").read_text() == original
-        assert not (tmp_path / "git-tree-doctor").exists()
+    @pytest.mark.parametrize("argv", [["skills", "--install"], ["skills", "--install", "--json"]])
+    def test_skills_rejects_install_flag(self, argv: list[str], capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2
+        captured = capsys.readouterr()
+        if "--json" in argv:
+            env = json.loads(captured.out)
+            assert env["command"] == "skills"
+            assert env["ok"] is False
+            assert env["error"]["kind"] == "usage"
+            assert env["error"]["code"] == 2
+        else:
+            assert captured.out == ""
 
 
 class TestBundledContent:

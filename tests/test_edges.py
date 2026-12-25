@@ -51,7 +51,7 @@ class TestGitFailureSurfacesCleanly:
         not_a_dir = tmp_path / "file"
         not_a_dir.write_text("occupied")
         with pytest.raises(SystemExit) as exc:
-            main(["manpage", "--install", "--dir", str(not_a_dir)])
+            main(["install", "manpage", "--dir", str(not_a_dir)])
         assert exc.value.code == 1
         captured = capsys.readouterr()
         assert captured.out == ""

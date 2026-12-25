@@ -7,14 +7,13 @@ import json
 import subprocess
 import sys
 from importlib import metadata
-from pathlib import Path
 from typing import Any, NoReturn
 
 from git_tree._cmd_tree import cmd_tree
 from git_tree._errors import ConflictError, ErrorKind, TreeError
 from git_tree._git import _set_color_disabled
 from git_tree._registry import COMMANDS
-from git_tree._render import _render_completions, _render_manpage, _set_completer
+from git_tree._render import _render_completions, _render_manpage
 
 
 def _version() -> str:
@@ -28,16 +27,8 @@ def cmd_completions(args: argparse.Namespace) -> None:
     print(_render_completions(_build_parser(), args.shell))
 
 
-def cmd_manpage(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    roff = _render_manpage(parser)
-    if not args.install:
-        sys.stdout.write(roff)
-        return
-    man_dir = Path(args.dir).expanduser() if args.dir else Path.home() / ".local/share/man/man1"
-    man_dir.mkdir(parents=True, exist_ok=True)
-    dest = man_dir / "git-tree.1"
-    dest.write_text(roff)
-    print(f"Installed man page to {dest}", file=sys.stderr)
+def cmd_manpage(parser: argparse.ArgumentParser) -> None:
+    sys.stdout.write(_render_manpage(parser))
 
 
 _NON_JSON_COMMANDS = frozenset({"log", "manpage", "completions"})
@@ -215,25 +206,12 @@ def _build_parser(*, json_command: str | None = None) -> argparse.ArgumentParser
     )
     completions_p.add_argument("shell", choices=["zsh", "bash"], help="Shell type")
 
-    manpage_p = sub.add_parser(
+    sub.add_parser(
         "manpage",
-        help="Emit a man page (roff); --install writes it to the man path",
-        description="Emit a roff man page to stdout, or write it to the man path with --install.",
+        help="Emit a roff man page to stdout",
+        description="Emit a roff man page to stdout.",
         allow_abbrev=False,
         json_command=json_command,
-    )
-    manpage_p.add_argument(
-        "--install",
-        action="store_true",
-        help="Write the man page under the man path instead of printing to stdout",
-    )
-    _set_completer(
-        manpage_p.add_argument(
-            "--dir",
-            metavar="DIR",
-            help="Directory to install into (default: ~/.local/share/man/man1)",
-        ),
-        "directories",
     )
     return parser
 
@@ -262,12 +240,11 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
         if args.command in _NON_JSON_COMMANDS and args.no_input:
             raise TreeError(f"`git tree {args.command}` does not accept `--no-input`.", code=2)
         if args.command == "manpage":
-            cmd_manpage(args, parser)
+            cmd_manpage(parser)
         elif args.command == "completions":
             cmd_completions(args)
         else:
-            handler = args.func
-            data = handler(args)
+            data = args.func(args, parser) if args.command == "install" else args.func(args)
             if agent:
                 print(json.dumps(_envelope(args, data), indent=2))
     except subprocess.CalledProcessError as e:
