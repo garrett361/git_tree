@@ -24,6 +24,7 @@ RANK = {
     "_display": 3,
     "_guards": 3,
     "_engine": 3,
+    "_split": 3,
     "_cmd_install": 4,
     "_cmd_skills": 4,
     "_cmd_tree": 4,
@@ -34,7 +35,8 @@ RANK = {
     "_cmd_rebuild": 4,
     "_cmd_propagate": 4,
     "_cmd_rebase": 4,
-    "_cmd_split": 4,
+    "_cmd_split_child": 4,
+    "_cmd_split_parent": 4,
     "_cmd_push": 4,
     "_cmd_log": 4,
     "cli": 5,
@@ -157,7 +159,8 @@ def test_every_command_module_is_registered() -> None:
 
     assert git_tree  # the import above is the point; keep it from reading as unused
     registered = {c.name for c in COMMANDS}
-    missing = sorted(_command_module_names() - registered)
+    expected = {name.replace("_", "-") for name in _command_module_names()}
+    missing = sorted(expected - registered)
     # Subset, never equality: the registry holds 11 entries after `import git_tree` and 13 once
     # anything in the session has imported `git_tree.cli`, which would make an exact assertion
     # depend on test ordering.
@@ -181,10 +184,11 @@ def test_every_subparser_dispatches_to_its_own_handler() -> None:
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     wrong = []
     for name in sorted(_command_module_names()):
+        cmd_name = name.replace("_", "-")
         want = getattr(import_module(f"git_tree._cmd_{name}"), f"cmd_{name}")
-        got = sub.choices[name].get_default("func")
+        got = sub.choices[cmd_name].get_default("func")
         if got is not want:
-            wrong.append(f"{name} -> {got!r}, expected {want!r}")
+            wrong.append(f"{cmd_name} -> {got!r}, expected {want!r}")
     # These two must set no func of their own: main() dispatches them by name, before the
     # args.func path, because they write non-envelope output and cmd_manpage takes the parser.
     # `set_defaults` on the top-level parser does not propagate onto a subparser, so their own

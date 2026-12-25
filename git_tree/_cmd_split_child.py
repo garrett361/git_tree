@@ -1,0 +1,160 @@
+"""The `split-child` command: rewind current branch and move later commits to a new child."""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from typing import TYPE_CHECKING
+
+from git_tree._errors import TreeError
+from git_tree._git import (
+    _get_tree_parent,
+    _pending_sequencer_op,
+    _register_child,
+    _worktree_status,
+    all_branch_names,
+    current_branch,
+    git,
+    git_echo_ok,
+    git_lines,
+    git_ok,
+    git_path,
+)
+from git_tree._guards import _require_initialized_submodules
+from git_tree._prompt import _proceed
+from git_tree._registry import subcommand
+from git_tree._split import (
+    SplitTarget,
+    add_split_arguments,
+    add_split_worktree,
+    prepare_split,
+    prompt_branch_name,
+    worktree_choice,
+)
+
+if TYPE_CHECKING:
+    import argparse
+    from pathlib import Path
+
+
+def _require_clean_worktree(top: Path, branch: str) -> None:
+    """Refuse tracked uncommitted changes or an in-progress sequencer operation in `top`."""
+    st = _worktree_status(top)
+    if st.staged or st.modified or st.conflicted:
+        raise TreeError(
+            f"Branch '{branch}' has uncommitted changes. split-child rewinds to the split "
+            f"commit. Commit or stash them first.",
+            code=4,
+        )
+    if (op := _pending_sequencer_op(top)) is not None:
+        raise TreeError(
+            f"Branch '{branch}' has a {op} in progress in {top}. The rewind would "
+            f"discard it. Finish or abort it first.",
+            code=4,
+        )
+
+
+def _require_unchanged_target(target: SplitTarget) -> None:
+    """Refuse to rewind if the worktree switched branches or HEAD moved during prompts."""
+    branch = current_branch()
+    if branch != target.branch:
+        raise TreeError(
+            f"Worktree switched from '{target.branch}' to '{branch}' during prompts. "
+            f"Aborting rewind.",
+            code=4,
+        )
+    if git("rev-parse", "HEAD") != target.head:
+        raise TreeError(
+            f"Branch '{target.branch}' moved during prompts. Re-run split-child.",
+            code=4,
+        )
+
+
+def _require_rewind_ready(top: Path, target: SplitTarget) -> None:
+    """Verify branch identity, HEAD, submodule health, and cleanliness before rewinding."""
+    _require_unchanged_target(target)
+    _require_initialized_submodules(top, target.commit_hash, target.branch)
+    _require_clean_worktree(top, target.branch)
+
+
+def arguments(p: argparse.ArgumentParser) -> None:
+    """Register CLI flags for `split-child`."""
+    add_split_arguments(p)
+    p.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
+
+
+@subcommand(
+    "split-child",
+    "Rewind current branch and move later commits to a new child",
+    description="Rewind the current branch to the split commit with git reset --hard, move its "
+    "later commits onto a new child branch, and reparent any existing children onto the new "
+    "branch.",
+    arguments=arguments,
+)
+def cmd_split_child(args: argparse.Namespace) -> None:
+    """Keep early commits on the current branch and peel later commits onto a new child."""
+    target = prepare_split(
+        args, select_header=lambda branch: f"Select the last commit to keep on '{branch}'"
+    )
+    top = git_path("--show-toplevel")
+    _require_initialized_submodules(top, target.commit_hash, target.branch)
+
+    new_name = prompt_branch_name(args, "New child branch name: ")
+    _require_clean_worktree(top, target.branch)
+    worktree_path = worktree_choice(args, new_name)
+
+    old_head = target.head
+    children = [b for b in all_branch_names() if _get_tree_parent(b) == target.branch]
+
+    upstream = git("rev-parse", "--verify", "--quiet", f"{target.branch}@{{upstream}}", check=False)
+    if upstream and not git_ok("merge-base", "--is-ancestor", upstream, target.commit_hash):
+        print(
+            f"Warning: '{target.branch}' is pushed; rewinding past its upstream. The remote will "
+            f"diverge until your next `git tree push`.",
+            file=sys.stderr,
+        )
+
+    moved_count = len(git_lines("log", "--oneline", f"{target.commit_hash}..{old_head}"))
+    if not _proceed(
+        args,
+        f"Rewind '{target.branch}' to the split commit (git reset --hard) and move its "
+        f"{moved_count} later commit(s) onto '{new_name}'?",
+    ):
+        return
+
+    _require_rewind_ready(top, target)
+
+    if not git_echo_ok("branch", new_name, old_head):
+        raise TreeError(f"Could not create branch '{new_name}' (see output above).")
+    if not git_echo_ok("reset", "--hard", target.commit_hash):
+        prefix = shlex.join(["git", "-C", str(top)])
+        raise TreeError(
+            f"Failed to rewind '{target.branch}' to {target.commit_hash} (see output above). "
+            f"'{new_name}' was created at the old tip, and the reset may have partially applied. "
+            f"To undo both:\n"
+            f"  {prefix} reset --hard --no-recurse-submodules {shlex.quote(old_head)}\n"
+            f"  {prefix} branch -D {shlex.quote(new_name)}"
+        )
+
+    _register_child(new_name, target.branch, fork=target.commit_hash)
+    for c in children:
+        git("config", f"branch.{c}.tree-parent-branch", new_name)
+
+    add_split_worktree(worktree_path, new_name, init_submodules=not args.no_submodule_init)
+
+    kept_range = (
+        f"{target.old_fork}..{target.commit_hash}"
+        if target.old_fork is not None
+        else target.commit_hash
+    )
+    kept = git_lines("log", "--oneline", kept_range)
+    moved = git_lines("log", "--oneline", f"{target.commit_hash}..{old_head}")
+    print("Split complete:", file=sys.stderr)
+    print(
+        f"  '{target.branch}' ({len(kept)} commits) → keeps the work up to the split",
+        file=sys.stderr,
+    )
+    print(f"  '{new_name}' ({len(moved)} commits) → new child branch", file=sys.stderr)
+    if children:
+        names = ", ".join(f"'{c}'" for c in children)
+        print(f"  Reparented onto '{new_name}': {names}", file=sys.stderr)

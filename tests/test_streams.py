@@ -128,7 +128,9 @@ class TestMutationStreamSeparation:
 
         monkeypatch.chdir(wt_feat)
         first_feat = repo.git("rev-parse", "feat~1")
-        main(["split", "--after", first_feat, "--name", "feat-base", "--no-worktree", *extra])
+        main(
+            ["split-parent", "--after", first_feat, "--name", "feat-base", "--no-worktree", *extra]
+        )
         captured = capsys.readouterr()
         if json_mode:
             assert json.loads(captured.out)["ok"] is True

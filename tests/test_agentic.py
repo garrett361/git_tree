@@ -290,10 +290,11 @@ class TestNoInput:
             main(["propagate", "--no-input"])  # flag AFTER the subcommand
         assert exc.value.code == 4
 
-    def test_split_needs_after_errors(self, repo: RepoHelper, capsys) -> None:
+    @pytest.mark.parametrize("subcmd", ["split-parent", "split-child"])
+    def test_split_needs_after_errors(self, repo: RepoHelper, capsys, subcmd: str) -> None:
         repo.commit("c2.txt", "c2", "second commit")  # main now has >= 2 commits
         with pytest.raises(SystemExit) as exc:
-            main(["--no-input", "split"])
+            main(["--no-input", subcmd])
         assert exc.value.code == 4
         assert "--after" in capsys.readouterr().err
 
@@ -424,8 +425,9 @@ class TestCompletionGeneration:
         for name in ("propagate", "rebase", "attach", "detach", "remove", "rebuild", "push"):
             assert "__git_heads" in self._arm(zsh, name)
             assert foreach in self._arm(bash, name)
-        assert "__git_heads" in self._arm(zsh, "split")  # --after
-        assert "_directories" in self._arm(zsh, "split")  # --worktree
+        for name in ("split-parent", "split-child"):
+            assert "__git_heads" in self._arm(zsh, name)  # --after
+            assert "_directories" in self._arm(zsh, name)  # --worktree
         assert "_directories" in self._arm(zsh, "branch")  # path
         assert "compgen -d" in self._arm(bash, "branch")
         assert ":shell:(zsh bash)" in self._arm(zsh, "completions")
@@ -437,7 +439,7 @@ class TestCompletionGeneration:
 
     def test_yes_flag_uses_the_zsh_exclusion_group(self) -> None:
         zsh = _render_completions(_build_parser(), "zsh")
-        for name in ("propagate", "rebase", "detach", "remove", "rebuild", "split", "push"):
+        for name in ("propagate", "rebase", "detach", "remove", "rebuild", "split-child", "push"):
             assert "'(-y --yes)'{-y,--yes}" in self._arm(zsh, name)
 
     def test_universal_and_top_level_flags_are_never_listed(self) -> None:
@@ -448,13 +450,14 @@ class TestCompletionGeneration:
                 assert not re.search(rf"{flag}(?![\w-])", script), f"{shell} should not list {flag}"
 
     def test_zsh_escapes_apostrophes_in_descriptions(self) -> None:
-        # `remove`'s and split's help contain ASCII apostrophes; inside a single-quoted _describe
-        # or option spec they must be escaped ('\''), or a bare ' truncates the spec (and quietly
-        # drops later ones; split has two, so the quote count rebalances and `zsh -n` still passes).
+        # `remove`'s and split commands' help contain ASCII apostrophes; inside a single-quoted
+        # _describe or option spec they must be escaped ('\''), or a bare ' truncates the spec
+        # (and quietly drops later ones; split has two, so the quote count rebalances and `zsh -n`
+        # still passes).
         zsh = _render_completions(_build_parser(), "zsh")
         assert "subtree'\\''s worktrees" in zsh  # remove subcommand description
-        assert "new branch'\\''s worktree" in zsh  # split --worktree option description
-        assert "Don'\\''t create a worktree" in zsh  # split --no-worktree option description
+        assert "new branch'\\''s worktree" in zsh  # split-parent/split-child --worktree option
+        assert "Don'\\''t create a worktree" in zsh  # split-parent/split-child --no-worktree option
 
     def test_argless_subcommand_gets_no_arm(self) -> None:
         for shell in ("zsh", "bash"):
@@ -597,7 +600,7 @@ class TestHelpCompleteness:
 
 
 class TestFlagScoping:
-    _CONFIRMING = {"propagate", "rebase", "push", "remove", "rebuild", "detach", "split"}
+    _CONFIRMING = {"propagate", "rebase", "push", "remove", "rebuild", "detach", "split-child"}
     _NON_JSON = {"log", "manpage", "completions"}
 
     @pytest.mark.parametrize("subcmd", sorted(_CONFIRMING))

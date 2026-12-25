@@ -20,7 +20,7 @@ from git_tree._cmd_attach import cmd_attach
 from git_tree._cmd_branch import cmd_branch
 from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
-from git_tree._cmd_split import cmd_split
+from git_tree._cmd_split_parent import cmd_split_parent
 from git_tree._errors import ConflictError, TreeError
 from git_tree._git import _get_fork_commit
 from git_tree._graph import discover
@@ -111,7 +111,7 @@ class TestSplitAfterRewrite:
         inputs = iter(["E", "n"])
         monkeypatch.setattr("builtins.input", lambda _: next(inputs))
         monkeypatch.chdir(wt_a)
-        cmd_split(cli_args(command="split"))
+        cmd_split_parent(cli_args(command="split-parent"))
 
         graph = discover()
         assert graph.parent_of["A"] == "E"
@@ -239,7 +239,7 @@ class TestForkCommitLifecycle:
         pick_fzf(split_line)
         inputs = iter(["feat-base", "n"])
         monkeypatch.setattr("builtins.input", lambda _: next(inputs))
-        cmd_split(cli_args(command="split"))
+        cmd_split_parent(cli_args(command="split-parent"))
 
         # New parent inherits feat's old fork (where it forked from main);
         # feat now forks from the split boundary.

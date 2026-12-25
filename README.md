@@ -43,7 +43,7 @@ Run `git tree skills` to list the bundled skills and their destinations. Skills 
 Run `git tree -h` for the full command list and JSON contract, and `git tree <cmd> -h` for each command's arguments and flags.
 
 - **Inspect**: `git tree` shows branch status across the tree; `log` shows a `git log` graph for the tree.
-- **Shape**: `branch` creates or adopts a child branch with a worktree; `split` splits the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
+- **Shape**: `branch` creates or adopts a child branch with a worktree; `split-parent` and `split-child` split the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
 - **Cascade and push**: `propagate` cascades a branch's changes to its descendants (and resumes after a conflict); `rebase` reparents a branch onto a new base, rebases it there, and cascades; `push` force-pushes a branch and its descendants with lease checks.
 - **Tooling**: `install`, `skills`, `manpage`, and `completions` install or list bundled agent skills and the man page, and emit shell completions. Diagnostics (echoed git commands, previews, prompts, warnings, errors) always go to stderr; scripts and AI agents can pass `--json` on any command except `log`, `manpage`, and `completions` for one JSON object on stdout.
 
@@ -52,7 +52,7 @@ Run `git tree -h` for the full command list and JSON contract, and `git tree <cm
 >
 > - **`propagate`, `rebase`, `push`**: act on the named branch (default: current) and all its descendants, rebasing or force-pushing the whole subtree.
 > - **`remove`**: deletes worktrees and unregisters the entire subtree (branch refs are kept).
-> - **`split --child`**: re-points the current branch's existing child branches onto the new branch.
+> - **`split-child`**: rewinds the current branch with `git reset --hard` and re-points its existing child branches onto the new branch.
 
 ## Examples
 
@@ -73,7 +73,7 @@ git tree branch ~/worktrees/rmsnorm-fp8 rmsnorm-fp8
 # On bf16-mixed-precision (which has a child bf16-eval), peel its earlier autocast
 # commits up into a new base branch; the child stays beneath bf16-mixed-precision.
 
-git tree split
+git tree split-parent
 
   fsdp2-sharding                  fsdp2-sharding
   └── * bf16-mixed-precision      └── bf16-autocast               ← new base (earlier commits)
@@ -85,7 +85,7 @@ git tree split
 # On bf16-mixed-precision, peel its later grad-clip commits down into a new child;
 # its existing child bf16-eval follows onto the new branch.
 
-git tree split --child
+git tree split-child
 
   fsdp2-sharding                  fsdp2-sharding
   └── * bf16-mixed-precision      └── * bf16-mixed-precision  (earlier commits, kept)
@@ -164,7 +164,7 @@ git config branch.<name>.tree-fork-commit   <commit>          # where it forks f
 git config branch.<root>.remote             <remote>          # the tree's single remote (on the root)
 ```
 
-`tree-parent-branch` records which branch this one stacks on, and `tree-fork-commit` records the parent tip it was last rebased onto (set on `branch`/`attach`/`split` and updated after every successful rebase). The fork commit lets a rebase replay *only* the branch's own commits: once the parent moves ahead, `merge-base(parent, child)` drifts off the real fork point, so the stored commit is the only reliable boundary. That keeps a parent's reorder, split, or `git pull --rebase` from corrupting its descendants and makes an interrupted propagate resumable.
+`tree-parent-branch` records which branch this one stacks on, and `tree-fork-commit` records the parent tip it was last rebased onto (set on `branch`/`attach`/`split-parent`/`split-child` and updated after every successful rebase). The fork commit lets a rebase replay *only* the branch's own commits: once the parent moves ahead, `merge-base(parent, child)` drifts off the real fork point, so the stored commit is the only reliable boundary. That keeps a parent's reorder, split, or `git pull --rebase` from corrupting its descendants and makes an interrupted propagate resumable.
 
 Every branch in a tree has its own worktree. Multi-branch operations verify worktrees upfront, cascading rebases check submodule health and automatically stash and pop dirty worktrees, and worktree-creating commands initialize submodules automatically.
 

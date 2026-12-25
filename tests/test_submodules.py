@@ -13,7 +13,8 @@ from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._cmd_rebuild import cmd_rebuild
 from git_tree._cmd_remove import cmd_remove
-from git_tree._cmd_split import cmd_split
+from git_tree._cmd_split_child import cmd_split_child
+from git_tree._cmd_split_parent import cmd_split_parent
 from git_tree._errors import TreeError
 from git_tree._git import (
     _check_submodule_health,
@@ -264,13 +265,15 @@ class TestSplitSubmoduleInit:
         repo.commit("f3.txt", "f3", "f3")
         return c1, c2
 
-    def test_split_inits_submodules(
+    def test_split_parent_inits_submodules(
         self, repo_with_submodule: RepoHelper, tmp_path, no_fzf
     ) -> None:
         c1, _c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-earlier"
-        cmd_split(cli_args(command="split", yes=True, after=c1, name="earlier", worktree=str(wt)))
+        cmd_split_parent(
+            cli_args(command="split-parent", after=c1, name="earlier", worktree=str(wt))
+        )
 
         assert (wt / "mysub" / ".git").exists()
         assert (wt / "mysub" / "readme.txt").exists()
@@ -281,25 +284,22 @@ class TestSplitSubmoduleInit:
         c1, _c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-later"
-        cmd_split(
-            cli_args(
-                command="split", yes=True, child=True, after=c1, name="later", worktree=str(wt)
-            )
+        cmd_split_child(
+            cli_args(command="split-child", yes=True, after=c1, name="later", worktree=str(wt))
         )
 
         assert (wt / "mysub" / ".git").exists()
         assert (wt / "mysub" / "readme.txt").exists()
 
-    def test_split_no_submodule_init_flag(
+    def test_split_parent_no_submodule_init_flag(
         self, repo_with_submodule: RepoHelper, tmp_path, no_fzf
     ) -> None:
         c1, _c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-earlier"
-        cmd_split(
+        cmd_split_parent(
             cli_args(
-                command="split",
-                yes=True,
+                command="split-parent",
                 after=c1,
                 name="earlier",
                 worktree=str(wt),
@@ -328,14 +328,14 @@ class TestSplitSubmoduleInit:
         c1, c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-mid"
-        cmd_split(
-            cli_args(command="split", yes=True, child=True, after=c1, name="mid", worktree=str(wt))
+        cmd_split_child(
+            cli_args(command="split-child", yes=True, after=c1, name="mid", worktree=str(wt))
         )
         assert (wt / "mysub" / ".git").exists()
 
         monkeypatch.chdir(wt)
-        cmd_split(
-            cli_args(command="split", yes=True, child=True, after=c2, name="top", no_worktree=True)
+        cmd_split_child(
+            cli_args(command="split-child", yes=True, after=c2, name="top", no_worktree=True)
         )
 
         assert repo_with_submodule.git("rev-parse", "mid") == c2
@@ -354,10 +354,8 @@ class TestSplitSubmoduleInit:
         monkeypatch.chdir(wt)
 
         with pytest.raises(TreeError) as exc:
-            cmd_split(
-                cli_args(
-                    command="split", yes=True, child=True, after=c1, name="later", no_worktree=True
-                )
+            cmd_split_child(
+                cli_args(command="split-child", yes=True, after=c1, name="later", no_worktree=True)
             )
 
         assert exc.value.code == 4
@@ -380,10 +378,8 @@ class TestSplitSubmoduleInit:
         wt = repo_with_submodule.worktree("feature", str(tmp_path / "wt-raw"))
         monkeypatch.chdir(wt)
 
-        cmd_split(
-            cli_args(
-                command="split", yes=True, child=True, after=c1, name="later", no_worktree=True
-            )
+        cmd_split_child(
+            cli_args(command="split-child", yes=True, after=c1, name="later", no_worktree=True)
         )
 
         assert repo_with_submodule.git("rev-parse", "feature") == c1
@@ -410,10 +406,8 @@ class TestSplitSubmoduleInit:
         wt = repo.worktree("feature", str(tmp_path / "wt-raw"))
         monkeypatch.chdir(wt)
 
-        cmd_split(
-            cli_args(
-                command="split", yes=True, child=True, after=c1, name="later", no_worktree=True
-            )
+        cmd_split_child(
+            cli_args(command="split-child", yes=True, after=c1, name="later", no_worktree=True)
         )
 
         assert repo.git("rev-parse", "feature") == c1
@@ -441,10 +435,8 @@ class TestSplitSubmoduleInit:
         assert not (wt / "mysub").exists()  # nothing on disk to scan
 
         with pytest.raises(TreeError) as exc:
-            cmd_split(
-                cli_args(
-                    command="split", yes=True, child=True, after=c1, name="later", no_worktree=True
-                )
+            cmd_split_child(
+                cli_args(command="split-child", yes=True, after=c1, name="later", no_worktree=True)
             )
 
         assert exc.value.code == 4
@@ -470,10 +462,8 @@ class TestSplitSubmoduleInit:
         monkeypatch.chdir(wt)
 
         with pytest.raises(TreeError) as exc:
-            cmd_split(
-                cli_args(
-                    command="split", yes=True, child=True, after=c1, name="later", no_worktree=True
-                )
+            cmd_split_child(
+                cli_args(command="split-child", yes=True, after=c1, name="later", no_worktree=True)
             )
 
         assert exc.value.code == 4
@@ -487,7 +477,7 @@ class TestWorktreeCreationInitsSubmodules:
     forgets fails here rather than in a user's chained split. `git worktree add` populates no
     submodules on any git version, so each caller has to."""
 
-    @pytest.mark.parametrize("command", ["branch", "split", "rebuild"])
+    @pytest.mark.parametrize("command", ["branch", "split-parent", "split-child", "rebuild"])
     def test_new_worktree_has_initialized_submodules(
         self, command: str, repo_with_submodule: RepoHelper, tmp_path, no_fzf
     ) -> None:
@@ -495,15 +485,22 @@ class TestWorktreeCreationInitsSubmodules:
 
         if command == "branch":
             cmd_branch(cli_args(command="branch", name="child", path=str(wt)))
-        elif command == "split":
+        elif command in ("split-parent", "split-child"):
             repo_with_submodule.branch("feature", parent="main")
             repo_with_submodule.checkout("feature")
             repo_with_submodule.commit("f1.txt", "f1", "f1")
             c1 = repo_with_submodule.head
             repo_with_submodule.commit("f2.txt", "f2", "f2")
-            cmd_split(
-                cli_args(command="split", yes=True, after=c1, name="earlier", worktree=str(wt))
-            )
+            if command == "split-parent":
+                cmd_split_parent(
+                    cli_args(command="split-parent", after=c1, name="earlier", worktree=str(wt))
+                )
+            else:
+                cmd_split_child(
+                    cli_args(
+                        command="split-child", yes=True, after=c1, name="later", worktree=str(wt)
+                    )
+                )
         else:
             repo_with_submodule.branch("child", parent="main")
             wt = repo_with_submodule.worktree("child", str(wt))

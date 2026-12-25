@@ -473,10 +473,17 @@ class TestCommandSchemas:
         (wt_child / "c2.txt").write_text("2")
         repo.git("add", "c2.txt", cwd=wt_child)
         repo.git("commit", "-m", "c2", cwd=wt_child)
+        c2 = repo.git("rev-parse", "HEAD", cwd=wt_child)
+        (wt_child / "c3.txt").write_text("3")
+        repo.git("add", "c3.txt", cwd=wt_child)
+        repo.git("commit", "-m", "c3", cwd=wt_child)
 
         monkeypatch.chdir(wt_child)
-        main(["split", "--after", c1, "--name", "child-base", "--no-worktree", "--json"])
-        assert json.loads(capsys.readouterr().out) == {"command": "split", "ok": True}
+        main(["split-parent", "--after", c1, "--name", "child-base", "--no-worktree", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "split-parent", "ok": True}
+
+        main(["split-child", "--after", c2, "--name", "child-top", "--no-worktree", "-y", "--json"])
+        assert json.loads(capsys.readouterr().out) == {"command": "split-child", "ok": True}
 
         main(["detach", "-y", "--json"])
         assert json.loads(capsys.readouterr().out) == {"command": "detach", "ok": True}
@@ -495,7 +502,8 @@ class TestUsageJsonEnvelope:
             (["propagate", "--nope", "--json"], "propagate"),
             (["rebase", "--json"], "rebase"),
             (["completions", "fish", "--json"], "completions"),
-            (["split", "--worktree", "x", "--no-worktree", "--json"], "split"),
+            (["split-parent", "--worktree", "x", "--no-worktree", "--json"], "split-parent"),
+            (["split-child", "--worktree", "x", "--no-worktree", "--json"], "split-child"),
             (["--json", "--nope"], "tree"),
         ],
     )
@@ -591,7 +599,7 @@ class TestExitCodeClassification:
         repo.branch("child", parent="main")
         repo.checkout("child")
         with pytest.raises(SystemExit) as exc:
-            main(["split", "--json"])
+            main(["split-parent", "--json"])
         assert exc.value.code == 4
         env = json.loads(capsys.readouterr().out)
         assert env["error"]["kind"] == "precondition"
@@ -603,7 +611,7 @@ class TestExitCodeClassification:
         repo.commit("c1.txt", "1", "c1")
         repo.commit("c2.txt", "2", "c2")
         with pytest.raises(SystemExit) as exc:
-            main(["split", "--after", "no-such-commit", "--name", "c-base", "--json"])
+            main(["split-parent", "--after", "no-such-commit", "--name", "c-base", "--json"])
         assert exc.value.code == 4
         env = json.loads(capsys.readouterr().out)
         assert env["error"]["kind"] == "precondition"
@@ -782,7 +790,7 @@ class TestExitCodeClassification:
         monkeypatch.chdir(wt_child)
 
         with pytest.raises(SystemExit) as exc:
-            main(["split", "--after", c1, "--name", "mid", "--no-worktree", "--json"])
+            main(["split-parent", "--after", c1, "--name", "mid", "--no-worktree", "--json"])
         assert exc.value.code == 4
         env = json.loads(capsys.readouterr().out)
         assert env["error"]["kind"] == "precondition"
@@ -799,7 +807,7 @@ class TestExitCodeClassification:
         repo.commit("c2.txt", "2", "c2")
 
         with pytest.raises(SystemExit) as exc:
-            main(["split", "--after", rev, "--name", "mid", "--no-worktree", "--json"])
+            main(["split-parent", "--after", rev, "--name", "mid", "--no-worktree", "--json"])
         assert exc.value.code == 4
         env = json.loads(capsys.readouterr().out)
         assert env["error"]["kind"] == "precondition"
@@ -838,7 +846,7 @@ class TestExitCodeClassification:
         repo.git("config", "branch.child.tree-parent-branch", "deleted-parent")
 
         with pytest.raises(SystemExit) as exc:
-            main(["split", "--json"])
+            main(["split-parent", "--json"])
         assert exc.value.code == 4
         env = json.loads(capsys.readouterr().out)
         assert env["error"]["kind"] == "precondition"

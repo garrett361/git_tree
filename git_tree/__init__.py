@@ -14,4 +14,5 @@ import git_tree._cmd_rebase
 import git_tree._cmd_rebuild
 import git_tree._cmd_remove
 import git_tree._cmd_skills
-import git_tree._cmd_split
+import git_tree._cmd_split_child
+import git_tree._cmd_split_parent
