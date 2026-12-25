@@ -7,10 +7,10 @@
 Run from the repository root before every commit (mirrors `.github/workflows/ci.yml`):
 
 ```sh
-uv run ruff format --check . && uv run ruff check . && uv run ty check git_tree/ && uv run pytest tests/ -q
+uv run ruff format --check . && uv run ruff check . && uv run ty check git_tree/ && uv run pytest tests/ -q -n auto
 ```
 
-Daily helpers: `uv sync` installs dev dependencies, `uv run ruff check . --fix` autofixes lint issues, and `uv run ruff format .` formats. Test files map 1:1 to commands (`tests/test_rebase.py`, `tests/test_push.py`, and so on), so iterate on the matching file in seconds and run the full suite (~2.5 min) before committing.
+Daily helpers: `uv sync` installs dev dependencies, `uv run ruff check . --fix` autofixes lint issues, and `uv run ruff format .` formats. Test files map 1:1 to commands (`tests/test_rebase.py`, `tests/test_push.py`, and so on), so iterate on single files serially (`uv run pytest tests/test_rebase.py -q`) and run the full suite with `-n auto` before committing.
 
 ## Architecture
 

@@ -22,7 +22,12 @@ build-backend = "hatchling.build"
 [dependency-groups]
 # ruff's formatter output can change across minor versions, so pin it tightly
 # to keep formatting identical on every machine (the lockfile pins it exactly).
-dev = ["pytest>=8", "ruff>=0.15,<0.16", "ty>=0.0.51,<0.1"]
+dev = [
+    "pytest>=8",
+    "pytest-xdist>=3.9.0",
+    "ruff>=0.15,<0.16",
+    "ty>=0.0.51,<0.1",
+]
 
 [tool.ruff]
 target-version = "py311"

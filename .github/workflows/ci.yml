@@ -29,7 +29,7 @@ jobs:
           - name: type-check
             cmd: uv run ty check git_tree/
           - name: test
-            cmd: uv run pytest tests/ -q
+            cmd: uv run pytest tests/ -q -n auto
     env:
       UV_PYTHON: "3.11"
     steps:
