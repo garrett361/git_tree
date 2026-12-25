@@ -569,8 +569,11 @@ def _force_remove_worktree(path: Path, branch: str) -> None:
     """
     if git_echo_ok("worktree", "remove", "--force", str(path)):
         return
-    if path.exists():
-        shutil.rmtree(path)
+    try:
+        if path.exists():
+            shutil.rmtree(path)
+    except OSError as err:
+        raise TreeError(f"Could not remove worktree {path}: {err}") from err
     git_echo("worktree", "prune")
     # Verify it's no longer registered
     porcelain = git("worktree", "list", "--porcelain")
