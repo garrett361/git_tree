@@ -38,13 +38,10 @@ class TestRebuild:
         return cli_args(branch=branch, yes=yes, force=force)
 
     def test_rebuild_recreates_worktree(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo_with_submodule: RepoHelper, tmp_path, capsys
     ) -> None:
-        allow_file_protocol(monkeypatch)
-
-        add_submodule(repo, "mysub", tmp_path)
-        repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo_with_submodule.branch("child", parent="main")
+        wt = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
 
         corrupt_submodule(wt, "mysub")
@@ -114,7 +111,6 @@ class TestRemoveSubmodule:
     submodules, gated on a recursive dirty check with a `--force` override."""
 
     def _child_with_submodule(self, repo: RepoHelper, tmp_path) -> Path:
-        add_submodule(repo, "mysub", tmp_path)
         repo.branch("child", parent="main")
         wt = repo.worktree("child", str(tmp_path / "wt-child"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
@@ -124,19 +120,23 @@ class TestRemoveSubmodule:
     def _ns(self, force: bool = False):
         return cli_args(branch="child", yes=True, force=force)
 
-    def test_removes_clean_submodule_worktree(self, repo, tmp_path, monkeypatch) -> None:
-        allow_file_protocol(monkeypatch)
-        wt = self._child_with_submodule(repo, tmp_path)
+    def test_removes_clean_submodule_worktree(
+        self, repo_with_submodule: RepoHelper, tmp_path
+    ) -> None:
+        wt = self._child_with_submodule(repo_with_submodule, tmp_path)
 
         cmd_remove(self._ns())
 
         assert not wt.exists()  # the bug: pre-fix git refused and this raised
-        assert repo.git("rev-parse", "--verify", "refs/heads/child")  # branch ref kept
+        assert repo_with_submodule.git(
+            "rev-parse", "--verify", "refs/heads/child"
+        )  # branch ref kept
         assert "child" not in discover().parent_of  # detached from the tree
 
-    def test_dirty_submodule_refuses_without_force(self, repo, tmp_path, monkeypatch) -> None:
-        allow_file_protocol(monkeypatch)
-        wt = self._child_with_submodule(repo, tmp_path)
+    def test_dirty_submodule_refuses_without_force(
+        self, repo_with_submodule: RepoHelper, tmp_path
+    ) -> None:
+        wt = self._child_with_submodule(repo_with_submodule, tmp_path)
         (wt / "mysub" / "dirty.txt").write_text("uncommitted submodule work")
 
         with pytest.raises(TreeError) as exc:
@@ -146,11 +146,12 @@ class TestRemoveSubmodule:
         assert wt.exists()
 
     def test_dirty_submodule_refuses_even_with_ignore_config(
-        self, repo, tmp_path, monkeypatch
+        self, repo_with_submodule: RepoHelper, tmp_path
     ) -> None:
-        allow_file_protocol(monkeypatch)
-        wt = self._child_with_submodule(repo, tmp_path)
-        repo.git("config", "submodule.mysub.ignore", "all")  # would hide the dirt from plain status
+        wt = self._child_with_submodule(repo_with_submodule, tmp_path)
+        repo_with_submodule.git(
+            "config", "submodule.mysub.ignore", "all"
+        )  # would hide the dirt from plain status
         (wt / "mysub" / "dirty.txt").write_text("uncommitted")
 
         with pytest.raises(TreeError) as exc:
@@ -186,9 +187,10 @@ class TestRemoveSubmodule:
         assert exc.value.code == 4
         assert wt.exists()
 
-    def test_dirty_submodule_removed_with_force(self, repo, tmp_path, monkeypatch, capsys) -> None:
-        allow_file_protocol(monkeypatch)
-        wt = self._child_with_submodule(repo, tmp_path)
+    def test_dirty_submodule_removed_with_force(
+        self, repo_with_submodule: RepoHelper, tmp_path, capsys
+    ) -> None:
+        wt = self._child_with_submodule(repo_with_submodule, tmp_path)
         (wt / "mysub" / "dirty.txt").write_text("uncommitted")
 
         cmd_remove(self._ns(force=True))
@@ -223,22 +225,14 @@ class TestRemoveSubmodule:
 
 
 class TestBranchSubmoduleInit:
-    def test_branch_inits_submodules(self, repo: RepoHelper, tmp_path, monkeypatch) -> None:
-        allow_file_protocol(monkeypatch)
-
-        add_submodule(repo, "mysub", tmp_path)
-
+    def test_branch_inits_submodules(self, repo_with_submodule: RepoHelper, tmp_path) -> None:
         wt_path = str(tmp_path / "wt-child")
         cmd_branch(cli_args(command="branch", name="child", path=wt_path))
 
         assert (Path(wt_path) / "mysub" / ".git").exists()
         assert (Path(wt_path) / "mysub" / "readme.txt").exists()
 
-    def test_branch_no_submodule_init_flag(self, repo: RepoHelper, tmp_path, monkeypatch) -> None:
-        allow_file_protocol(monkeypatch)
-
-        add_submodule(repo, "mysub", tmp_path)
-
+    def test_branch_no_submodule_init_flag(self, repo_with_submodule: RepoHelper, tmp_path) -> None:
         wt_path = str(tmp_path / "wt-child")
         cmd_branch(cli_args(command="branch", name="child", path=wt_path, no_submodule_init=True))
 
@@ -262,10 +256,10 @@ class TestSplitSubmoduleInit:
         repo.commit("f3.txt", "f3", "f3")
         return c1, c2
 
-    def test_split_inits_submodules(self, repo: RepoHelper, tmp_path, monkeypatch, no_fzf) -> None:
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        c1, _c2 = self._feature(repo)
+    def test_split_inits_submodules(
+        self, repo_with_submodule: RepoHelper, tmp_path, no_fzf
+    ) -> None:
+        c1, _c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-earlier"
         cmd_split(cli_args(command="split", yes=True, after=c1, name="earlier", worktree=str(wt)))
@@ -274,11 +268,9 @@ class TestSplitSubmoduleInit:
         assert (wt / "mysub" / "readme.txt").exists()
 
     def test_split_child_inits_submodules(
-        self, repo: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, repo_with_submodule: RepoHelper, tmp_path, no_fzf
     ) -> None:
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        c1, _c2 = self._feature(repo)
+        c1, _c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-later"
         cmd_split(
@@ -291,11 +283,9 @@ class TestSplitSubmoduleInit:
         assert (wt / "mysub" / "readme.txt").exists()
 
     def test_split_no_submodule_init_flag(
-        self, repo: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, repo_with_submodule: RepoHelper, tmp_path, no_fzf
     ) -> None:
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        c1, _c2 = self._feature(repo)
+        c1, _c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-earlier"
         cmd_split(
@@ -317,7 +307,7 @@ class TestSplitSubmoduleInit:
         assert not (wt / "mysub" / "readme.txt").exists()
 
     def test_chained_split_survives_submodule_recurse(
-        self, repo: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, no_fzf
     ) -> None:
         """The original failure, end to end.
 
@@ -326,10 +316,8 @@ class TestSplitSubmoduleInit:
         the index and working tree are already partly rewritten. Repo-local config rather than the
         environment, so it does not collide with `allow_file_protocol`'s GIT_CONFIG_COUNT.
         """
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        repo.git("config", "submodule.recurse", "true")
-        c1, c2 = self._feature(repo)
+        repo_with_submodule.git("config", "submodule.recurse", "true")
+        c1, c2 = self._feature(repo_with_submodule)
 
         wt = tmp_path / "wt-mid"
         cmd_split(
@@ -342,21 +330,19 @@ class TestSplitSubmoduleInit:
             cli_args(command="split", yes=True, child=True, after=c2, name="top", no_worktree=True)
         )
 
-        assert repo.git("rev-parse", "mid") == c2
+        assert repo_with_submodule.git("rev-parse", "mid") == c2
         assert discover().parent_of["top"] == "mid"
-        assert repo.git("status", "--porcelain", cwd=wt) == ""
+        assert repo_with_submodule.git("status", "--porcelain", cwd=wt) == ""
 
     def test_child_split_refuses_uninitialized_submodules(
-        self, repo: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, no_fzf
     ) -> None:
         """A worktree made by plain `git worktree add` is the case the init cannot reach."""
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        repo.git("config", "submodule.recurse", "true")
-        c1, _c2 = self._feature(repo)
-        tip = repo.git("rev-parse", "feature")
-        repo.checkout("main")  # free `feature` for a worktree of its own
-        wt = repo.worktree("feature", str(tmp_path / "wt-raw"))
+        repo_with_submodule.git("config", "submodule.recurse", "true")
+        c1, _c2 = self._feature(repo_with_submodule)
+        tip = repo_with_submodule.git("rev-parse", "feature")
+        repo_with_submodule.checkout("main")  # free `feature` for a worktree of its own
+        wt = repo_with_submodule.worktree("feature", str(tmp_path / "wt-raw"))
         monkeypatch.chdir(wt)
 
         with pytest.raises(TreeError) as exc:
@@ -370,20 +356,20 @@ class TestSplitSubmoduleInit:
         assert "mysub  (uninitialized)" in exc.value.message
         assert "submodule update --init --recursive" in exc.value.message
         # Refused before any mutation, which is the point of a pre-flight.
-        assert repo.git("rev-parse", "feature") == tip
-        branches = repo.git("for-each-ref", "--format=%(refname:short)", "refs/heads/").split()
+        assert repo_with_submodule.git("rev-parse", "feature") == tip
+        branches = repo_with_submodule.git(
+            "for-each-ref", "--format=%(refname:short)", "refs/heads/"
+        ).split()
         assert "later" not in branches
 
     def test_child_split_allows_uninitialized_submodules_without_recurse(
-        self, repo: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, no_fzf
     ) -> None:
         """Without `submodule.recurse` the reset succeeds and merely leaves the submodule stale,
         which is a supported choice, so the guard must not block it."""
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        c1, _c2 = self._feature(repo)
-        repo.checkout("main")
-        wt = repo.worktree("feature", str(tmp_path / "wt-raw"))
+        c1, _c2 = self._feature(repo_with_submodule)
+        repo_with_submodule.checkout("main")
+        wt = repo_with_submodule.worktree("feature", str(tmp_path / "wt-raw"))
         monkeypatch.chdir(wt)
 
         cmd_split(
@@ -392,7 +378,7 @@ class TestSplitSubmoduleInit:
             )
         )
 
-        assert repo.git("rev-parse", "feature") == c1
+        assert repo_with_submodule.git("rev-parse", "feature") == c1
         assert discover().parent_of["later"] == "feature"
 
     def test_child_split_allows_target_that_predates_the_submodule(
@@ -458,7 +444,7 @@ class TestSplitSubmoduleInit:
         assert repo.git("rev-parse", "feature") == tip  # refused before mutating
 
     def test_child_split_refuses_corrupted_submodule_pointer(
-        self, repo: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, no_fzf
     ) -> None:
         """A dangling `.git` pointer aborts the reset too, so existence alone is not the test.
 
@@ -466,13 +452,11 @@ class TestSplitSubmoduleInit:
         `git status` rather than refuse, so the refusal has to cover it and point at `rebuild`
         (an init can fail outright on a half-created gitdir).
         """
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        c1, _c2 = self._feature(repo)
-        repo.git("config", "submodule.recurse", "true")
-        tip = repo.git("rev-parse", "feature")
-        repo.checkout("main")
-        wt = repo.worktree("feature", str(tmp_path / "wt-raw"))
+        c1, _c2 = self._feature(repo_with_submodule)
+        repo_with_submodule.git("config", "submodule.recurse", "true")
+        tip = repo_with_submodule.git("rev-parse", "feature")
+        repo_with_submodule.checkout("main")
+        wt = repo_with_submodule.worktree("feature", str(tmp_path / "wt-raw"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
         corrupt_submodule(wt, "mysub")
         monkeypatch.chdir(wt)
@@ -487,7 +471,7 @@ class TestSplitSubmoduleInit:
         assert exc.value.code == 4
         assert "corrupted" in exc.value.message
         assert "git tree rebuild feature" in exc.value.message
-        assert repo.git("rev-parse", "feature") == tip
+        assert repo_with_submodule.git("rev-parse", "feature") == tip
 
 
 class TestWorktreeCreationInitsSubmodules:
@@ -497,26 +481,24 @@ class TestWorktreeCreationInitsSubmodules:
 
     @pytest.mark.parametrize("command", ["branch", "split", "rebuild"])
     def test_new_worktree_has_initialized_submodules(
-        self, command: str, repo: RepoHelper, tmp_path, monkeypatch, no_fzf
+        self, command: str, repo_with_submodule: RepoHelper, tmp_path, no_fzf
     ) -> None:
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
         wt = tmp_path / f"wt-{command}"
 
         if command == "branch":
             cmd_branch(cli_args(command="branch", name="child", path=str(wt)))
         elif command == "split":
-            repo.branch("feature", parent="main")
-            repo.checkout("feature")
-            repo.commit("f1.txt", "f1", "f1")
-            c1 = repo.head
-            repo.commit("f2.txt", "f2", "f2")
+            repo_with_submodule.branch("feature", parent="main")
+            repo_with_submodule.checkout("feature")
+            repo_with_submodule.commit("f1.txt", "f1", "f1")
+            c1 = repo_with_submodule.head
+            repo_with_submodule.commit("f2.txt", "f2", "f2")
             cmd_split(
                 cli_args(command="split", yes=True, after=c1, name="earlier", worktree=str(wt))
             )
         else:
-            repo.branch("child", parent="main")
-            wt = repo.worktree("child", str(wt))
+            repo_with_submodule.branch("child", parent="main")
+            wt = repo_with_submodule.worktree("child", str(wt))
             _git("submodule", "update", "--init", "--recursive", cwd=wt)
             corrupt_submodule(wt, "mysub")
             cmd_rebuild(cli_args(branch="child", yes=True, force=True))
@@ -527,17 +509,14 @@ class TestWorktreeCreationInitsSubmodules:
 
 class TestPropagateSubmoduleHealth:
     def test_propagate_detects_unhealthy_submodule(
-        self, repo: RepoHelper, tmp_path, monkeypatch
+        self, repo_with_submodule: RepoHelper, tmp_path
     ) -> None:
-        allow_file_protocol(monkeypatch)
-
-        add_submodule(repo, "mysub", tmp_path)
-        repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo_with_submodule.branch("child", parent="main")
+        wt = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
 
-        repo.checkout("main")
-        repo.commit("extra.txt", "extra", "advance main")
+        repo_with_submodule.checkout("main")
+        repo_with_submodule.commit("extra.txt", "extra", "advance main")
 
         corrupt_submodule(wt, "mysub")
 
@@ -547,26 +526,25 @@ class TestPropagateSubmoduleHealth:
         assert "git tree rebuild" in exc.value.message
 
     def test_submodule_health_checked_before_clean_state(
-        self, repo: RepoHelper, tmp_path, monkeypatch
+        self, repo_with_submodule: RepoHelper, tmp_path
     ) -> None:
         """Ordering invariant: the submodule-health gate runs before the clean-state gate
         (git status crashes on a corrupted submodule). A worktree that is BOTH mid-rebase
         AND has a corrupted submodule must report the submodule problem, not the rebase."""
-        allow_file_protocol(monkeypatch)
-
-        add_submodule(repo, "mysub", tmp_path)
-        repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo_with_submodule.branch("child", parent="main")
+        wt = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
 
         # Leave child's worktree mid-rebase (an unclean state the clean gate would flag).
         (wt / "z.txt").write_text("child")
-        repo.git("add", "z.txt", cwd=wt)
-        repo.git("commit", "-m", "child z", cwd=wt)
-        repo.git("branch", "other", "main")
-        repo.checkout("other")
-        repo.commit("z.txt", "other", "other z")
-        repo.git("rebase", "other", cwd=wt, check=False)  # conflicts, leaves rebase in progress
+        repo_with_submodule.git("add", "z.txt", cwd=wt)
+        repo_with_submodule.git("commit", "-m", "child z", cwd=wt)
+        repo_with_submodule.git("branch", "other", "main")
+        repo_with_submodule.checkout("other")
+        repo_with_submodule.commit("z.txt", "other", "other z")
+        repo_with_submodule.git(
+            "rebase", "other", cwd=wt, check=False
+        )  # conflicts, leaves rebase in progress
         assert _has_active_rebase(wt)
 
         corrupt_submodule(wt, "mysub")
@@ -577,20 +555,17 @@ class TestPropagateSubmoduleHealth:
         assert "rebase in progress" not in exc.value.message  # clean gate never got to report
 
     def test_propagate_passes_with_uninitialized_submodules(
-        self, repo: RepoHelper, tmp_path, monkeypatch
+        self, repo_with_submodule: RepoHelper, tmp_path
     ) -> None:
         """Uninitialized submodules (no .git) should NOT block propagate."""
-        allow_file_protocol(monkeypatch)
+        repo_with_submodule.branch("child", parent="main")
+        repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
 
-        add_submodule(repo, "mysub", tmp_path)
-        repo.branch("child", parent="main")
-        repo.worktree("child", str(tmp_path / "wt-child"))
-
-        repo.checkout("main")
-        repo.commit("extra.txt", "extra", "advance main")
+        repo_with_submodule.checkout("main")
+        repo_with_submodule.commit("extra.txt", "extra", "advance main")
 
         cmd_propagate(cli_args(dry_run=False, no_auto_rerere=False, branch=None, yes=True))
-        log = _git("log", "--oneline", "child", cwd=repo.work)
+        log = _git("log", "--oneline", "child", cwd=repo_with_submodule.work)
         assert "advance main" in log
 
 
@@ -598,21 +573,18 @@ class TestRebaseSubmoduleHealth:
     """Coverage gap #1: cmd_rebase health check (both branch and descendants)."""
 
     def test_rebase_detects_unhealthy_submodule_on_descendant(
-        self, repo: RepoHelper, tmp_path, monkeypatch
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch
     ) -> None:
-        allow_file_protocol(monkeypatch)
-
-        add_submodule(repo, "mysub", tmp_path)
-        repo.branch("child", parent="main")
-        wt_child = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo_with_submodule.branch("child", parent="main")
+        wt_child = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         (wt_child / "c.txt").write_text("c")
         _git("add", "c.txt", cwd=wt_child)
         _git("commit", "-m", "child work", cwd=wt_child)
 
         # Create grandchild
         _git("branch", "grandchild", cwd=wt_child)
-        repo.set_parent("grandchild", "child")
-        wt_grand = repo.worktree("grandchild", str(tmp_path / "wt-grand"))
+        repo_with_submodule.set_parent("grandchild", "child")
+        wt_grand = repo_with_submodule.worktree("grandchild", str(tmp_path / "wt-grand"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt_grand)
         (wt_grand / "g.txt").write_text("g")
         _git("add", "g.txt", cwd=wt_grand)
@@ -635,15 +607,12 @@ class TestRebaseSubmoduleHealth:
         assert "grandchild" in exc.value.message
 
     def test_rebase_detects_unhealthy_submodule_on_branch(
-        self, repo: RepoHelper, tmp_path, monkeypatch
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch
     ) -> None:
         # cmd_rebase health-checks the branch itself, a distinct call site from the
         # descendant check above (and one propagate never exercises).
-        allow_file_protocol(monkeypatch)
-
-        add_submodule(repo, "mysub", tmp_path)
-        repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo_with_submodule.branch("child", parent="main")
+        wt = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
         (wt / "c.txt").write_text("c")
         _git("add", "c.txt", cwd=wt)
@@ -873,16 +842,11 @@ class TestSubmoduleInitFailure:
     """Init failures must be honest: rebuild (whose job is submodule health) errors; branch
     (which created the worktree successfully) warns but succeeds."""
 
-    def _submodule_on_main(self, repo: RepoHelper, tmp_path, monkeypatch) -> None:
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-
     def test_rebuild_errors_when_submodule_init_fails(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, capsys
     ) -> None:
-        self._submodule_on_main(repo, tmp_path, monkeypatch)
-        repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo_with_submodule.branch("child", parent="main")
+        wt = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         monkeypatch.setenv("GIT_CONFIG_VALUE_0", "never")  # block the re-init's file:// clone
 
         with pytest.raises(TreeError) as exc:
@@ -895,9 +859,8 @@ class TestSubmoduleInitFailure:
         assert wt.exists()  # the worktree was still recreated
 
     def test_branch_warns_but_succeeds_when_submodule_init_fails(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo_with_submodule: RepoHelper, tmp_path, monkeypatch, capsys
     ) -> None:
-        self._submodule_on_main(repo, tmp_path, monkeypatch)
         monkeypatch.setenv("GIT_CONFIG_VALUE_0", "never")  # block the init's file:// clone
 
         wt_path = str(tmp_path / "wt-child")
@@ -992,7 +955,7 @@ class TestRemoveForceOnCorruptedSubmodule:
         "loses the banner.",
     )
     def test_force_removes_a_worktree_with_a_corrupted_submodule(
-        self, repo: RepoHelper, tmp_path, monkeypatch
+        self, repo_with_submodule: RepoHelper, tmp_path
     ) -> None:
         """`--force` is the escape hatch, and it cannot open on the case that needs it most.
 
@@ -1000,10 +963,8 @@ class TestRemoveForceOnCorruptedSubmodule:
         submodule's `.git` pointer dangles. Nothing catches that, so both plain and `--force`
         removal die with a raw git failure and the only way out is `rm -rf` plus a manual prune.
         """
-        allow_file_protocol(monkeypatch)
-        add_submodule(repo, "mysub", tmp_path)
-        repo.branch("child", parent="main")
-        wt = repo.worktree("child", str(tmp_path / "wt-child"))
+        repo_with_submodule.branch("child", parent="main")
+        wt = repo_with_submodule.worktree("child", str(tmp_path / "wt-child"))
         _git("submodule", "update", "--init", "--recursive", cwd=wt)
         corrupt_submodule(wt, "mysub")
 

@@ -241,32 +241,53 @@ def _isolate_git_config(monkeypatch: pytest.MonkeyPatch, _git_global_config: Pat
         monkeypatch.delenv(var, raising=False)
 
 
+def _copy_repo_template(template: Path, dest: Path) -> RepoHelper:
+    """Copy a template repo pair into `dest` and repoint its origin URL."""
+    origin = dest / "origin.git"
+    work = dest / "work"
+    shutil.copytree(template / "origin.git", origin)
+    shutil.copytree(template / "work", work)
+    config_path = work / ".git" / "config"
+    old_url = f"\turl = {template / 'origin.git'}\n"
+    config_text = config_path.read_text()
+    assert old_url in config_text
+    config_path.write_text(config_text.replace(old_url, f"\turl = {origin}\n", 1))
+    return RepoHelper(work=work, origin=origin)
+
+
 @pytest.fixture(scope="session")
-def _repo_template(tmp_path_factory: pytest.TempPathFactory, _git_global_config: Path) -> Path:
-    """Build the bare-origin + clone + initial-pushed-commit skeleton ONCE per session. Each
-    `repo` copies this instead of re-running init/clone/commit/push (~7x cheaper per test).
-    Built with the isolated global config baked into the environment so the session fixture
-    doesn't depend on the function-scoped monkeypatch that `repo` uses."""
-    env = {
+def _git_template_env(_git_global_config: Path) -> dict[str, str]:
+    """Build the isolated git environment shared by session repo templates."""
+    return {
         **{k: v for k, v in os.environ.items() if k not in _EDITOR_ENV_VARS},
         "GIT_CONFIG_GLOBAL": str(_git_global_config),
         "GIT_CONFIG_SYSTEM": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
     }
+
+
+@pytest.fixture(scope="session")
+def _repo_template(
+    tmp_path_factory: pytest.TempPathFactory, _git_template_env: dict[str, str]
+) -> Path:
+    """Build the bare-origin + clone + initial-pushed-commit skeleton ONCE per session. Each
+    `repo` copies this instead of re-running init/clone/commit/push (~7x cheaper per test).
+    Built with the isolated global config baked into the environment so the session fixture
+    doesn't depend on the function-scoped monkeypatch that `repo` uses."""
     root = tmp_path_factory.mktemp("repo-template")
 
     origin = root / "origin.git"
     origin.mkdir()
-    _git("init", "--bare", cwd=origin, env=env)
+    _git("init", "--bare", cwd=origin, env=_git_template_env)
 
     work = root / "work"
-    _git("clone", str(origin), str(work), cwd=root, env=env)
-    _git("config", "user.email", "test@test.com", cwd=work, env=env)
-    _git("config", "user.name", "Test", cwd=work, env=env)
+    _git("clone", str(origin), str(work), cwd=root, env=_git_template_env)
+    _git("config", "user.email", "test@test.com", cwd=work, env=_git_template_env)
+    _git("config", "user.name", "Test", cwd=work, env=_git_template_env)
     (work / "init.txt").write_text("init")
-    _git("add", "init.txt", cwd=work, env=env)
-    _git("commit", "-m", "initial commit", cwd=work, env=env)
-    _git("push", "-u", "origin", "main", cwd=work, env=env)
+    _git("add", "init.txt", cwd=work, env=_git_template_env)
+    _git("commit", "-m", "initial commit", cwd=work, env=_git_template_env)
+    _git("push", "-u", "origin", "main", cwd=work, env=_git_template_env)
 
     return root
 
@@ -278,19 +299,54 @@ def repo(
     _isolate_git_config: None,
     _repo_template: Path,
 ) -> RepoHelper:
-    origin = tmp_path / "origin.git"
-    work = tmp_path / "work"
-    shutil.copytree(_repo_template / "origin.git", origin)
-    shutil.copytree(_repo_template / "work", work)
-    # The cloned remote URL still points at the template's origin; repoint it at this copy.
-    config_path = work / ".git" / "config"
-    old_url = f"\turl = {_repo_template / 'origin.git'}\n"
-    config_text = config_path.read_text()
-    assert old_url in config_text
-    config_path.write_text(config_text.replace(old_url, f"\turl = {origin}\n", 1))
+    helper = _copy_repo_template(_repo_template, tmp_path)
+    monkeypatch.chdir(helper.work)
+    return helper
 
-    helper = RepoHelper(work=work, origin=origin)
-    monkeypatch.chdir(work)
+
+@pytest.fixture(scope="session")
+def _submodule_repo_template(
+    tmp_path_factory: pytest.TempPathFactory,
+    _git_template_env: dict[str, str],
+    _repo_template: Path,
+) -> Path:
+    """Build a repo skeleton with a `mysub` submodule committed on main once per worker."""
+    root = tmp_path_factory.mktemp("submodule-repo-template")
+    work = _copy_repo_template(_repo_template, root).work
+
+    sub_repo = root / "sub-mysub"
+    sub_repo.mkdir()
+    _git("init", cwd=sub_repo, env=_git_template_env)
+    (sub_repo / "readme.txt").write_text("sub content")
+    _git("add", "readme.txt", cwd=sub_repo, env=_git_template_env)
+    _git("commit", "-m", "sub init", cwd=sub_repo, env=_git_template_env)
+
+    _git(
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(sub_repo),
+        "mysub",
+        cwd=work,
+        env=_git_template_env,
+    )
+    _git("commit", "-m", "add submodule mysub", cwd=work, env=_git_template_env)
+
+    return root
+
+
+@pytest.fixture
+def repo_with_submodule(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _isolate_git_config: None,
+    _submodule_repo_template: Path,
+) -> RepoHelper:
+    """Copy the pre-built submodule repo, repoint origin, and allow file:// submodule clones."""
+    helper = _copy_repo_template(_submodule_repo_template, tmp_path)
+    allow_file_protocol(monkeypatch)
+    monkeypatch.chdir(helper.work)
     return helper
 
 
