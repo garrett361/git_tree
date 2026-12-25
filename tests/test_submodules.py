@@ -20,6 +20,7 @@ from git_tree._git import (
     _force_remove_worktree,
     _has_active_rebase,
     _submodule_paths,
+    inspect_removal_target,
 )
 from git_tree._graph import discover
 from git_tree.cli import main
@@ -773,9 +774,9 @@ class TestForceRemoveWorktree:
         refs = repo.git("show-ref")
 
         with pytest.raises(TreeError) as exc:
-            _force_remove_worktree(repo.work, "child")
+            inspect_removal_target(repo.work, "child")
 
-        assert exc.value.code == 1
+        assert exc.value.code == 4
         assert str(repo.work) in exc.value.message
         assert repo.git("show-ref") == refs
 
@@ -802,9 +803,9 @@ class TestForceRemoveWorktree:
         repo.dirty(cwd=wt)
 
         with pytest.raises(TreeError) as exc:
-            _force_remove_worktree(wt, "main" if case == "wrong-branch" else "child")
+            inspect_removal_target(wt, "main" if case == "wrong-branch" else "child")
 
-        assert exc.value.code == 1
+        assert exc.value.code == 4
         assert str(wt) in exc.value.message
         assert (wt / "dirty.txt").read_text() == "dirty"
 
@@ -820,7 +821,7 @@ class TestForceRemoveWorktree:
         (wt / ".git").unlink()
         (wt / ".git").write_text("garbage\n")
 
-        _force_remove_worktree(wt, "child")
+        _force_remove_worktree(inspect_removal_target(wt, "child"))
         assert not wt.exists()
         worktrees = repo.git("worktree", "list", "--porcelain")
         assert str(wt) not in worktrees
@@ -836,7 +837,7 @@ class TestForceRemoveWorktree:
         gitdir.chmod(0o500)
         try:
             with pytest.raises(TreeError) as exc:
-                _force_remove_worktree(wt, "child")
+                _force_remove_worktree(inspect_removal_target(wt, "child"))
         finally:
             gitdir.chmod(0o700)
 

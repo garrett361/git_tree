@@ -15,6 +15,7 @@ from git_tree._git import (
     _worktree_entries,
     git_echo_ok,
     git_ok,
+    inspect_removal_target,
 )
 from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _refuse_main_worktree, inspect_worktree_hazards
@@ -52,7 +53,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
         "--force",
         action="store_true",
         help="Rebuild even if the worktree or its submodules have uncommitted changes, a rebase "
-        "is in progress, or the worktree is too broken to inspect. Never rebuild the main worktree",
+        "is in progress, or the worktree is locked or too broken to inspect. Never rebuild the "
+        "main worktree or a directory containing another registered worktree",
     )
     p.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
 
@@ -121,6 +123,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
         pass  # cwd resolution failed; proceed anyway
 
     force = args.force
+    worktree = inspect_removal_target(wt_path, target, force=force)
     if not force and _has_active_rebase_safe(wt_path):
         raise TreeError(
             f"Branch '{target}' is mid-rebase in {wt_path}. Rebuilding discards it, along with "
@@ -164,7 +167,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
             )
         if _has_active_rebase_safe(wt_path):
             raise TreeError(f"Branch '{target}' has a rebase in progress in {wt_path}.", code=4)
-    _force_remove_worktree(wt_path, target)
+    _force_remove_worktree(worktree)
     if not git_echo_ok("worktree", "add", str(wt_path), target):
         raise TreeError(f"Failed to recreate worktree at {wt_path}.")
     # Rebuild exists to make submodule state healthy, so a failed init is a failed rebuild; don't

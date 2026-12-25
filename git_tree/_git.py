@@ -8,7 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -390,7 +390,10 @@ def _has_active_rebase(cwd: Path) -> bool:
 
 def _rebase_state_file(cwd: Path, name: str) -> str | None:
     """Read a rebase state file without its final newline, returning None if missing or empty."""
-    git_dir_path = _git_dir(cwd)
+    return _read_rebase_state(_git_dir(cwd), name)
+
+
+def _read_rebase_state(git_dir_path: Path, name: str) -> str | None:
     for backend in ("rebase-merge", "rebase-apply"):
         state_file = git_dir_path / backend / name
         if state_file.exists():
@@ -624,29 +627,137 @@ def _worktree_entries() -> list[list[str]]:
     return [entry.split("\0") for entry in porcelain.rstrip("\0").split("\0\0")]
 
 
-def _force_remove_worktree(path: Path, branch: str) -> None:
-    """Fall back to manual deletion only for a verified linked worktree."""
-    result = git_echo("worktree", "remove", "--force", str(path))
-    if result.returncode == 0:
-        return
+def _file_identity(path: Path) -> tuple[int, int, int]:
+    stat = path.lstat()
+    return stat.st_dev, stat.st_ino, stat.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class RemovalTarget:
+    path: Path
+    branch: str
+    gitdir: Path
+    backlink: tuple[int, int, int]
+    lock: tuple[int, int, int] | None
+    detached: bool
+    checkout: tuple[int, int, int] | None
+
+    def revalidate(self, *, removed: bool = False) -> None:
+        expected = replace(self, checkout=None) if removed else self
+        if _read_removal_target(self.path, self.branch, removed=removed) != expected:
+            raise TreeError(
+                f"Worktree or lock changed for '{self.branch}' at {self.path}.",
+                code=4,
+                branches=[self.branch],
+            )
+
+
+def _linked_gitdir(path: Path) -> Path:
+    """Find the registration from Git's backlink even when the checkout's .git is corrupt."""
+    worktrees = git_path("--git-path", "worktrees")
+    for gitdir in worktrees.iterdir():
+        try:
+            pointer = (gitdir / "gitdir").read_bytes().removesuffix(b"\n")
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if Path(os.path.abspath(gitdir / os.fsdecode(pointer))) == path / ".git":
+            return gitdir
+    raise TreeError(f"No linked worktree registration for {path}.", code=4)
+
+
+def _read_removal_target(path: Path, branch: str, *, removed: bool = False) -> RemovalTarget:
+    entries = _worktree_entries()
+    invalid = TreeError(
+        f"Cannot verify the linked worktree for '{branch}' at {path}.", code=4, branches=[branch]
+    )
+    target = f"worktree {path}"
+    matches = [entry for entry in entries[1:] if entry[0] == target]
+    if entries[0][0] == target or len(matches) != 1 or path.resolve() != path:
+        raise invalid
+    for entry in entries:
+        other = Path(entry[0].removeprefix("worktree "))
+        if other != path and (other.is_relative_to(path) or other.resolve().is_relative_to(path)):
+            raise TreeError(
+                f"Cannot delete {path} for '{branch}': it contains registered worktree {other}.",
+                code=4,
+                branches=[branch],
+            )
+
+    entry = matches[0]
+    gitdir = _linked_gitdir(path)
+    detached = "detached" in entry
+    ref = f"refs/heads/{branch}"
+    if detached:
+        if _read_rebase_state(gitdir, "head-name") != ref:
+            raise invalid
+    elif f"branch {ref}" not in entry:
+        raise invalid
+
     try:
-        main, *linked = _worktree_entries()
-        target = f"worktree {path}"
-        entry = next((record for record in linked if record[0] == target), None)
-        if entry is None:
-            cause = result.stderr.strip() or "no linked worktree registration"
-            raise TreeError(f"Could not remove worktree {path}: {cause}")
+        lock = _file_identity(gitdir / "locked")
+    except FileNotFoundError:
+        lock = None
+    if (lock is not None) != any(field.startswith("locked") for field in entry):
+        raise invalid
+
+    checkout = None
+    if removed:
+        if os.path.lexists(path):
+            raise invalid
+    else:
         dot_git = path / ".git"
         if (
-            main[0] == target
-            or f"branch refs/heads/{branch}" not in entry
-            or any(field.startswith(("locked", "prunable")) for field in entry)
+            any(field.startswith("prunable") for field in entry)
             or dot_git.is_symlink()
             or not dot_git.is_file()
         ):
-            raise TreeError(f"Cannot verify {path} as an unlocked linked worktree for '{branch}'.")
+            raise invalid
+        checkout = _file_identity(dot_git)
+        try:
+            pointer = dot_git.read_bytes().rstrip(b"\r\n")
+        except PermissionError:
+            pointer = b""
+        if pointer.startswith(b"gitdir: "):
+            destination = path / os.fsdecode(pointer.removeprefix(b"gitdir: "))
+            if destination.is_dir() and not destination.samefile(gitdir):
+                raise invalid
+
+    return RemovalTarget(
+        path, branch, gitdir, _file_identity(gitdir / "gitdir"), lock, detached, checkout
+    )
+
+
+def inspect_removal_target(path: Path, branch: str, *, force: bool = False) -> RemovalTarget:
+    target = _read_removal_target(path, branch)
+    if target.lock:
+        if not force:
+            raise TreeError(
+                f"Worktree for '{branch}' at {path} is locked. Pass --force to remove it.",
+                code=4,
+                branches=[branch],
+            )
+        print(
+            f"Warning: --force will remove the locked worktree for '{branch}' at {path}.",
+            file=sys.stderr,
+        )
+    return target
+
+
+def _force_remove_worktree(target: RemovalTarget) -> None:
+    path = target.path
+    target.revalidate()
+    if not target.lock:
+        result = git_echo("worktree", "remove", "--force", str(path))
+        if result.returncode == 0:
+            return
+        if not target.gitdir.exists():
+            raise TreeError(f"Could not remove worktree {path}: {result.stderr.strip()}")
+        target.revalidate()
+    try:
         shutil.rmtree(path)
-    except (OSError, subprocess.CalledProcessError, UnicodeError) as err:
+    except OSError as err:
         raise TreeError(f"Could not remove worktree {path}: {err}") from err
-    if not git_echo_ok("worktree", "remove", str(path)):
-        raise TreeError(f"Could not fully deregister worktree {path} for '{branch}'.")
+    target.revalidate(removed=True)
+    flags = ("--force", "--force") if target.lock else ()
+    if not git_echo_ok("worktree", "remove", *flags, str(path)):
+        raise TreeError(f"Could not fully deregister worktree {path} for '{target.branch}'.")

@@ -13,6 +13,7 @@ from git_tree._git import (
     _has_active_rebase_safe,
     _unset_tree_config,
     current_branch,
+    inspect_removal_target,
 )
 from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
 from git_tree._guards import _refuse_main_worktree, inspect_worktree_hazards
@@ -35,7 +36,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
         "--force",
         action="store_true",
         help="Remove even if a worktree or its submodules have uncommitted changes, a rebase "
-        "is in progress, or inspection fails. Never remove a subtree containing the main worktree",
+        "is in progress, inspection fails, or a worktree is locked. Never delete the main "
+        "worktree or a directory containing another registered worktree",
     )
 
 
@@ -118,6 +120,12 @@ def cmd_remove(args: argparse.Namespace) -> None:
     except (OSError, ValueError):
         pass  # cwd resolution failed; proceed
 
+    targets = {
+        b: inspect_removal_target(wt, b, force=force)
+        for b in subtree
+        if (wt := graph.worktree_of.get(b))
+    }
+
     # A stopped rebase is usually dirty, so the gate below caught this by accident rather than on
     # purpose. It stops at a clean point often enough to matter (an --exec failure, git-tree's own
     # empty-patch stop), and then the worktree holds the only reference to every conflict already
@@ -143,7 +151,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
     # Safety gate (all-or-nothing): worktrees are force-removed, so uncommitted work (in the
     # worktree OR any submodule at any depth) is at risk. Refuse unless --force. Branch refs are
     # kept, so committed work is never at risk.
-    hazards = {b: inspect_worktree_hazards(wt) for b in subtree if (wt := graph.worktree_of.get(b))}
+    hazards = {b: inspect_worktree_hazards(t.path) for b, t in targets.items()}
     blocked = [b for b, facts in hazards.items() if facts.findings]
     if blocked and not force:
         lines = ["Cannot safely remove these worktrees:"]
@@ -184,9 +192,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
     if not _proceed(args, "Remove these worktrees and detach the branches?"):
         return
 
-    # Re-scan once, all-or-nothing, before deleting anything: closes the check->delete window
-    # that plain `git worktree remove` used to guard (a worktree could go dirty during the
-    # prompt). --force already opted out of the gate.
+    # Recheck dirt and rebases across the whole subtree unless --force waived those checks.
     if not force:
         late = {}
         for b in hazards:
@@ -204,18 +210,19 @@ def cmd_remove(args: argparse.Namespace) -> None:
                 branches=list(late),
             )
 
+    if len(subtree) > 1:
+        for worktree in targets.values():
+            worktree.revalidate()
+
     # Children-first. `_force_remove_worktree` handles submodule worktrees git refuses to remove
     # and raises TreeError on genuine failure (so removal stops rather than report false success).
-    removed_worktrees = 0
     for b in reversed(subtree):
-        info = graph.branches.get(b)
-        if info and info.worktree:
-            _force_remove_worktree(info.worktree, b)
-            removed_worktrees += 1
+        if b in targets:
+            _force_remove_worktree(targets[b])
         _unset_tree_config(b)
 
     print(
         f"Detached {len(subtree)} branch(es) from the tree; "
-        f"removed {removed_worktrees} worktree(s). Branch refs kept.",
+        f"removed {len(targets)} worktree(s). Branch refs kept.",
         file=sys.stderr,
     )

@@ -320,26 +320,161 @@ class TestRemoveDisclosesIgnoredFiles:
         assert "git-ignored files included" in captured.err
 
 
-class TestRemoveLockedWorktree:
-    @pytest.mark.xfail(
-        strict=True,
-        reason="A locked worktree stops removal only at the fallback (exit 1), after other "
-        "worktrees may already be gone. Gate on the lock in cmd_remove alongside dirt and "
-        "mid-rebase (exit 4), and pass --force twice to git under --force.",
-    )
-    def test_locked_worktree_is_not_removed(self, repo: RepoHelper, tmp_path) -> None:
-        """A worktree lock must block removal before any worktree is removed."""
+@pytest.mark.parametrize("command", ["remove", "rebuild"])
+class TestWorktreeRemoval:
+    def test_locked_worktree_requires_force(self, repo, capsys, command):
         repo.branch("A", parent="main")
-        wt = repo.worktree("A", str(tmp_path / "wt-A"))
+        wt = repo.worktree("A")
+        repo.branch("child", parent="A")
+        child = repo.worktree("child")
         repo.git("worktree", "lock", "--reason", "on a network share", str(wt))
+        before = repo.git("worktree", "list", "--porcelain")
 
-        with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns(branch="A", yes=True))
+        with pytest.raises(SystemExit) as exc:
+            main([command, "A", "-y"])
 
         assert exc.value.code == 4
-        assert wt.exists()
-        assert "wt-A" in repo.git("worktree", "list", "--porcelain")
-        assert "A" in discover().parent_of
+        error = capsys.readouterr().err
+        assert f"Worktree for 'A' at {wt} is locked" in error and "--force" in error
+        assert repo.git("worktree", "list", "--porcelain") == before
+        assert (child / "init.txt").exists()
+        assert discover().parent_of == {"A": "main", "child": "A"}
+
+    @pytest.mark.parametrize("broken", [False, True])
+    def test_force_removes_only_locked_target(self, repo, capsys, command, broken):
+        repo.branch("A", parent="main")
+        wt = repo.worktree("A", "locked\u2028target ")
+        repo.git("worktree", "lock", str(wt))
+        if broken:
+            (wt / ".git").write_text("garbage\n")
+        repo.branch("B")
+        other = repo.worktree("B")
+        repo.dirty(cwd=other)
+        away = other.rename(other.with_name("offline"))
+        repo.dirty(cwd=wt)
+
+        main([command, "A", "-y", "--force"])
+
+        preview = capsys.readouterr().err.split("+ git worktree remove")[0]
+        assert f"Warning: --force will remove the locked worktree for 'A' at {wt}" in preview
+        listing = repo.git("worktree", "list", "--porcelain")
+        assert "\nlocked" not in listing
+        assert f"worktree {other}\n" in listing and "prunable" in listing
+        assert (away / "dirty.txt").read_text() == "dirty"
+        assert not (wt / "dirty.txt").exists()
+        if command == "remove":
+            assert not wt.exists() and str(wt) not in listing
+            assert "A" not in discover().parent_of
+        else:
+            assert repo.git("branch", "--show-current", cwd=wt) == "A"
+            assert discover().parent_of["A"] == "main"
+
+    @pytest.mark.parametrize("flags", [[], ["--force"]])
+    def test_refuses_nested_locked_worktree(self, repo, command, flags, capsys):
+        repo.commit(".gitignore", "ignored/\n")
+        repo.branch("A", parent="main")
+        wt = repo.worktree("A")
+        repo.branch("B")
+        nested = repo.worktree("B", str(wt / "ignored" / "nested"))
+        repo.git("worktree", "lock", str(nested))
+        repo.dirty(cwd=nested)
+        assert repo.git("status", "--porcelain", cwd=wt) == ""
+        before = repo.git("worktree", "list", "--porcelain")
+
+        with pytest.raises(SystemExit) as exc:
+            main([command, "A", "-y", *flags])
+
+        assert exc.value.code == 4
+        assert str(nested) in capsys.readouterr().err
+        assert repo.git("worktree", "list", "--porcelain") == before
+        assert (nested / "dirty.txt").read_text() == "dirty"
+        assert discover().parent_of["A"] == "main"
+
+    @pytest.mark.parametrize("change", ["swap", "registration", "branch", "lock", "relock"])
+    def test_refuses_changed_target_after_confirmation(self, repo, command, monkeypatch, change):
+        repo.branch("A", parent="main")
+        wt = repo.worktree("A")
+        repo.branch("child", parent="A")
+        child = repo.worktree("child")
+        repo.branch("B")
+        other = repo.worktree("B")
+        repo.git("worktree", "lock", str(other))
+        repo.dirty("notes", "keep", cwd=other)
+        if change in ("swap", "relock"):
+            repo.git("worktree", "lock", str(wt))
+        before = ""
+
+        def change_target(_):
+            nonlocal before
+            if change == "swap":
+                repo.git("worktree", "move", "-ff", str(wt), str(wt.with_name("moved")))
+                repo.git("worktree", "move", "-ff", str(other), str(wt))
+            elif change == "registration":
+                repo.git("worktree", "remove", str(wt))
+                repo.worktree("A")
+            elif change == "branch":
+                repo.git("checkout", "-b", "replacement", cwd=wt)
+            else:
+                if change == "relock":
+                    repo.git("worktree", "unlock", str(wt))
+                repo.git("worktree", "lock", "--reason", "keep", str(wt))
+            repo.dirty(cwd=wt)
+            before = repo.git("worktree", "list", "--porcelain")
+            return "y"
+
+        monkeypatch.setattr("builtins.input", change_target)
+        with pytest.raises(SystemExit) as exc:
+            main([command, "A", "--force"])
+
+        assert exc.value.code == 4
+        assert repo.git("worktree", "list", "--porcelain") == before
+        assert (wt / "dirty.txt").read_text() == "dirty"
+        sibling = wt if change == "swap" else other
+        assert (sibling / "notes").read_text() == "keep"
+        assert (child / "init.txt").exists()
+        assert discover().parent_of == {"A": "main", "child": "A"}
+
+    def test_refuses_checkout_pointing_to_another_registration(self, repo, command):
+        repo.branch("A", parent="main")
+        wt = repo.worktree("A")
+        repo.branch("B")
+        sibling = repo.worktree("B")
+        repo.git("worktree", "lock", str(sibling))
+        repo.dirty(cwd=sibling)
+        wt.rename(wt.with_name("moved"))
+        sibling.rename(wt)
+        before = repo.git("worktree", "list", "--porcelain")
+
+        with pytest.raises(SystemExit) as exc:
+            main([command, "A", "--force", "-y"])
+
+        assert exc.value.code == 4
+        assert repo.git("worktree", "list", "--porcelain") == before
+        assert (wt / "dirty.txt").read_text() == "dirty"
+        assert repo.git("branch", "--show-current", cwd=wt) == "B"
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+    @pytest.mark.parametrize("broken", [False, True])
+    def test_failed_removal_preserves_lock(self, repo, command, broken, capsys):
+        repo.branch("A", parent="main")
+        wt = repo.worktree("A")
+        repo.git("worktree", "lock", "--reason", "network share", str(wt))
+        if broken:
+            (wt / ".git").write_text("garbage\n")
+        repo.dirty(cwd=wt)
+        before = repo.git("worktree", "list", "--porcelain")
+        wt.chmod(0o500)
+        try:
+            with pytest.raises(SystemExit) as exc:
+                main([command, "A", "--force", "-y"])
+        finally:
+            wt.chmod(0o700)
+
+        assert exc.value.code == 1
+        assert "Permission denied" in capsys.readouterr().err
+        assert repo.git("worktree", "list", "--porcelain") == before
+        assert (wt / "dirty.txt").read_text() == "dirty"
+        assert discover().parent_of["A"] == "main"
 
 
 class TestRemoveUndeletableWorktree:

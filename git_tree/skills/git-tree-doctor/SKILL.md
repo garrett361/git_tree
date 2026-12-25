@@ -86,7 +86,7 @@ git worktree add <path> <branch>
 
 A submodule's `.git` pointer no longer resolves. `propagate` and `rebase` refuse because `git status` can fail in this state. `rebuild` also refuses without `--force` whenever it cannot verify the worktree or any submodule is clean, including when it cannot read `.gitmodules`.
 
-Inspect the worktree and its submodules with the user. Save any needed files elsewhere, including ignored files and files in uninitialized submodule directories. Confirm the user wants to discard all remaining work and any rebase in progress. Run from outside the target worktree.
+Inspect the worktree and its submodules with the user. Save any needed files elsewhere, including ignored files and files in uninitialized submodule directories. Confirm the user wants to discard all remaining work and any rebase in progress. If the worktree is locked, check why and confirm the user wants to discard that lock too. Run from outside the target worktree.
 
 ```sh
 git tree rebuild <branch> --force
@@ -94,7 +94,7 @@ git tree rebuild <branch> --force
 
 This deletes the entire worktree, recreates it from the branch tip, and initializes submodules. The branch ref and tree config survive.
 
-`rebuild` and `remove` always refuse the main worktree, even with `--force`. Check out another branch there first. To use `rebuild`, the target branch needs a linked worktree.
+`rebuild` and `remove` always refuse the main worktree, even with `--force`. Check out another branch there first. To use `rebuild`, the target branch needs a linked worktree. Both commands also refuse to delete a directory containing another registered worktree. Move the nested worktree outside the target first.
 
 ## `rebase_in_progress: true`
 
