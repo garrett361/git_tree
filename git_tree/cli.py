@@ -68,7 +68,7 @@ JSON contract (--json, accepted before or after any JSON-capable subcommand):
                 or null when there is no parent or no common history).
     skills:    {skills, destinations: [{skill, path, state}]}
                 state is installed, not_installed, or occupied.
-    propagate, rebase, remove:
+    propagate, continue, rebase, remove:
                {branches}  (affected branches, parents first)
     push:      {branches, skipped: [{branch, reason}]}
                 branches are those pushed (parents first); reason is stale or
@@ -81,8 +81,9 @@ JSON contract (--json, accepted before or after any JSON-capable subcommand):
          message on stderr. JSON error.message omits the prefix. Git's stderr
          is reprinted as is. Argument errors keep argparse's wording.
   error.remedy is an argv array, omitted for --dry-run and all but these cases:
-    A conflict in a git-tree rebase (exit 3): resolve and stage, then resume
-    with propagate, preserving --no-descendants and --no-auto-rerere.
+    A git-tree conflict (exit 3) or propagate blocked by one owned rebase:
+    resolve and stage, then resume with continue, preserving
+    --no-descendants and --no-auto-rerere.
     One stale fork: rebase --fork with the same scope and rerere settings
     (-y only if supplied), or attach <parent> <branch> --fork for a descendant.
     Missing root remote on push with exactly one remote: set it via git config.

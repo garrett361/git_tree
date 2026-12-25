@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from git_tree._cmd_branch import cmd_branch
+from git_tree._cmd_continue import cmd_continue
 from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._cmd_rebuild import cmd_rebuild
@@ -538,8 +539,12 @@ class TestPropagateSubmoduleHealth:
         assert "corrupted submodule state" in exc.value.message
         assert "git tree rebuild" in exc.value.message
 
+    @pytest.mark.parametrize(
+        ("command", "branch"),
+        [(cmd_propagate, "main"), (cmd_continue, "main"), (cmd_continue, "child")],
+    )
     def test_submodule_health_checked_before_clean_state(
-        self, repo_with_submodule: RepoHelper, tmp_path
+        self, repo_with_submodule: RepoHelper, tmp_path, command, branch
     ) -> None:
         """Ordering invariant: the submodule-health gate runs before the clean-state gate
         (git status crashes on a corrupted submodule). A worktree that is BOTH mid-rebase
@@ -563,7 +568,7 @@ class TestPropagateSubmoduleHealth:
         corrupt_submodule(wt, "mysub")
 
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(cli_args(dry_run=False, no_auto_rerere=False, branch="main", yes=True))
+            command(cli_args(branch=branch))
         assert "corrupted submodule state" in exc.value.message  # health gate won
         assert "rebase in progress" not in exc.value.message  # clean gate never got to report
 

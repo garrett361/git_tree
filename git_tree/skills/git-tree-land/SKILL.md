@@ -51,8 +51,7 @@ git tree rebase <parent> <child> -y
 The target must be a local branch. `origin/main`, a tag, or a raw commit is refused. Order among
 children does not matter, and each child's subtree is independent. Do every direct child.
 
-On a conflict the cascade stops and resumes with `git tree propagate <child>`, never by re-running
-`rebase`. Follow the `git-tree-propagate` skill to resolve it with the user.
+On a conflict, follow the `git-tree-propagate` skill to resolve it with the user and resume with `git tree continue <child>`.
 
 ## 4. Drop the merged branch
 

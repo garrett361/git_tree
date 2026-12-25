@@ -145,7 +145,7 @@ def cmd_remove(args: argparse.Namespace) -> dict:
         raise TreeError(
             "Cannot remove while a rebase is in progress in:\n"
             + "\n".join(f"  '{b}'  ({graph.branches[b].worktree})" for b in mid_rebase)
-            + "\n\nFinish it (`git tree propagate <branch>`) or `git rebase --abort` there, or "
+            + "\n\nFinish it (`git tree continue <branch>`) or `git rebase --abort` there, or "
             "re-run with --force to discard it. Nothing was removed.",
             code=4,
             branches=mid_rebase,

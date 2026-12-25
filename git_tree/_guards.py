@@ -132,16 +132,16 @@ def _mid_rebase_branches(branches: list[str], graph: Graph) -> list[tuple[str, P
     # that far better than a guard built on top of them.
     found: list[tuple[str, Path]] = []
     for b in branches:
-        info = graph.branches.get(b)
-        if info and info.worktree and _has_active_rebase_safe(info.worktree):
-            found.append((b, info.worktree))
+        wt = graph.worktree_of.get(b)
+        if wt and _has_active_rebase_safe(wt):
+            found.append((b, wt))
     return found
 
 
 def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str]) -> None:
     # An in-scope branch that is mid-rebase is a *resume point*, not a failure — PROVIDED the
     # rebase is git-tree's own cascade (its `onto` is an ancestor-or-equal of the branch's
-    # tree-parent) and its conflicts are resolved; `_advance_branch` will finish it. So:
+    # tree-parent) and its conflicts are resolved; `_resume_branch` will finish it. So:
     #   - clean git-tree mid-rebase        -> allow
     #   - git-tree mid-rebase, unmerged    -> refuse: resolve, then re-run resume_cmd
     #   - foreign mid-rebase (bad onto)    -> refuse: not ours to drive

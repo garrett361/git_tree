@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from git_tree._cmd_propagate import cmd_propagate
+from git_tree._cmd_continue import cmd_continue
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._cmd_remove import cmd_remove
 from git_tree._errors import ConflictError
@@ -148,11 +148,11 @@ class TestSquashMergeCleanup:
         assert (wt_c / "f_b1.txt").read_text() == "b1 edited on main\n"
         assert (wt_c / "f_c1.txt").read_text() == "c1\n"
 
-    def test_child_rebase_conflict_resumed_by_propagate(
+    def test_child_rebase_conflict_resumed_by_continue(
         self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
-        """A conflict while hoisting a child onto the merge parent is resolved by re-running
-        `git tree propagate <child>`, which finishes the rebase and cascades to the grandchild.
+        """A conflict while hoisting a child onto the merge parent is resolved by running
+        `git tree continue <child>`, which finishes the rebase and cascades to the grandchild.
         B touches only its own file, so its empty replay does not add noise to the conflict."""
         repo.git("branch", "B", "main")
         repo.set_parent("B", "main")
@@ -180,10 +180,10 @@ class TestSquashMergeCleanup:
         with pytest.raises(ConflictError):
             cmd_rebase(_rebase_ns("main"))
 
-        # Resolve and resume via the documented recovery path: re-run the propagate of the child.
+        # Resolve and resume via the documented recovery path.
         (wt_c / "conflict.txt").write_text("resolved\n")
         repo.git("add", "conflict.txt", cwd=wt_c)
-        cmd_propagate(cli_args(branch="C", dry_run=False, no_auto_rerere=False, yes=False))
+        cmd_continue(cli_args(branch="C"))
 
         graph = discover()
         assert graph.parent_of["C"] == "main"

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from git_tree._cmd_continue import cmd_continue
 from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._errors import ConflictError, TreeError
@@ -20,14 +21,12 @@ def _ns(
     no_auto_rerere: bool = False,
     branch: str | None = None,
     yes: bool = False,
-    no_descendants: bool = False,
 ) -> object:
     return cli_args(
         dry_run=dry_run,
         no_auto_rerere=no_auto_rerere,
         branch=branch,
         yes=yes,
-        no_descendants=no_descendants,
     )
 
 
@@ -50,6 +49,24 @@ class TestPropagate:
         cmd_propagate(_ns(yes=True))
 
         assert "new commit on main" in repo.git("log", "--oneline", "b")
+
+    def test_rebase_started_during_confirmation_is_left_alone(
+        self, repo: RepoHelper, monkeypatch, tmp_path
+    ) -> None:
+        wt = stopped_rebase(repo, tmp_path)
+        repo.git("rebase", "--abort", cwd=wt)
+        before = repo.git("rev-parse", "A")
+
+        def confirm(_prompt):
+            repo.stop_rebase_clean(wt, "main", "shared.txt")
+            return "y"
+
+        monkeypatch.setattr("builtins.input", confirm)
+        with pytest.raises(TreeError) as exc:
+            cmd_propagate(_ns())
+        assert exc.value.code == 4
+        assert _has_active_rebase(wt)
+        assert repo.git("rev-parse", "A") == before
 
     def test_linear_cascade(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.commit("a1.txt", "a1", "commit on main for b")
@@ -105,7 +122,7 @@ class TestPropagate:
         assert exc.value.message.startswith("Conflict while rebasing 'b' onto 'main'.")
         # The message must point the user at the single-command resume, not leave them
         # stranded to run raw git plus a follow-up propagate.
-        assert "git tree propagate" in exc.value.message
+        assert "git tree continue" in exc.value.message
 
     def test_grandchild_no_unique_commits_cascades(
         self, repo: RepoHelper, monkeypatch, tmp_path
@@ -370,11 +387,11 @@ class TestPropagateBranchArg:
 class TestPropagateFromDetachedHead:
     @pytest.mark.xfail(
         strict=True,
-        reason="propagate is the resume verb, and the obvious place to type it is the worktree "
+        reason="Bare propagate should name the resume command when run inside a worktree "
         "that just stopped on a conflict, where a rebase has left HEAD detached. current_branch() "
         "refuses there with `Not on a branch (detached HEAD).` (exit 4) and says "
         "nothing about resuming. cmd_rebase already handles this exact case, "
-        "recovering the branch with _active_rebase_branch() and naming `git tree propagate "
+        "recovering the branch with _active_rebase_branch() and naming `git tree continue "
         "<stuck>`. Fix: do the same in cmd_propagate when args.branch is None and "
         "current_branch() raises, guarded by git_ok('rev-parse', '--git-dir') so a non-repo cwd "
         "still reports itself.",
@@ -392,7 +409,7 @@ class TestPropagateFromDetachedHead:
             cmd_propagate(_ns())
 
         assert exc.value.code == 4
-        assert "git tree propagate A" in exc.value.message
+        assert "git tree continue A" in exc.value.message
 
 
 class TestWorktreeValidation:
@@ -433,7 +450,7 @@ class TestWorktreeValidation:
 
         assert exc.value.code == 4
         assert "Resolve the conflicts" in exc.value.message
-        assert "git tree propagate" in exc.value.message
+        assert "git tree continue" in exc.value.message
         assert "b" in exc.value.message
 
 
@@ -538,7 +555,7 @@ class TestTwoTreesResumeIndependently:
         return wt
 
     def test_resuming_one_tree_leaves_the_other_stuck(self, repo: RepoHelper, monkeypatch) -> None:
-        # Two independent trees each mid-rebase. `propagate <root>` names the tree to resume,
+        # Two independent trees each mid-rebase. `continue <root>` names the tree to resume,
         # so no cwd disambiguation is needed and the other tree is untouched.
         wt_c1 = self._stuck_tree(repo, "r1", "c1", "s1.txt", monkeypatch)
         wt_c2 = self._stuck_tree(repo, "r2", "c2", "s2.txt", monkeypatch)
@@ -546,7 +563,7 @@ class TestTwoTreesResumeIndependently:
 
         (wt_c1 / "s1.txt").write_text("resolved")
         repo.git("add", "s1.txt", cwd=wt_c1)
-        cmd_propagate(_ns(branch="r1"))  # resume tree 1 by naming it; no prompt (a resume)
+        cmd_continue(cli_args(branch="r1"))  # resume tree 1 by naming it; no prompt (a resume)
 
         assert not _has_active_rebase(wt_c1)  # c1 finished
         assert "r1 edits s1.txt" in repo.git("log", "--oneline", "c1")
@@ -554,7 +571,7 @@ class TestTwoTreesResumeIndependently:
 
         (wt_c2 / "s2.txt").write_text("resolved")
         repo.git("add", "s2.txt", cwd=wt_c2)
-        cmd_propagate(_ns(branch="r2"))
+        cmd_continue(cli_args(branch="r2"))
         assert not _has_active_rebase(wt_c2)
 
 
@@ -588,9 +605,8 @@ class TestStashPopConflict:
         assert "<<<<<<<" in (wt_b / "x.txt").read_text()
 
 
-class TestPropagateResumeScope:
-    """Resume is `git tree propagate <branch>` re-run: it finishes the interrupted rebase and
-    cascades only `<branch>`'s subtree, so a sibling outside that subtree is never touched."""
+class TestContinueScope:
+    """`git tree continue <branch>` finishes the interrupted rebase within the named subtree."""
 
     def _tree(self, repo: RepoHelper, *, sibling_conflicts: bool) -> tuple[Path, Path, Path]:
         """Root R with an out-of-scope sibling S that carries drift, an origin A with no
@@ -649,7 +665,7 @@ class TestPropagateResumeScope:
 
         (wt_A1 / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_A1)
-        cmd_propagate(_ns(branch="A"))  # resume: re-run the same command, no prompt
+        cmd_continue(cli_args(branch="A"))
 
         assert not _has_active_rebase(wt_A1)
         # A's own subtree was propagated: A1 sits on top of A's shared edit.
@@ -664,20 +680,20 @@ class TestPropagateResumeScope:
             cmd_propagate(_ns(branch="A", yes=True))
         # Re-run without resolving: the preflight refuses and names the resume command.
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="A"))
+            cmd_continue(cli_args(branch="A"))
         assert exc.value.code == 4
         assert exc.value.kind == "unresolved_conflicts"
-        assert "git tree propagate A" in exc.value.message
+        assert "git tree continue A" in exc.value.message
         assert _has_active_rebase(wt_A1)  # nothing resumed
 
-    def test_resume_message_names_propagate(self, repo: RepoHelper) -> None:
+    def test_resume_message_names_continue(self, repo: RepoHelper) -> None:
         self._tree(repo, sibling_conflicts=False)
         with pytest.raises(ConflictError) as exc:
             cmd_propagate(_ns(branch="A", yes=True))
-        assert "git tree propagate A" in exc.value.message
+        assert "git tree continue A" in exc.value.message
         assert "no need to run `git rebase --continue`" in exc.value.message
 
-    def test_manual_finish_then_resume_is_tolerated(self, repo: RepoHelper) -> None:
+    def test_manual_finish_then_fresh_propagate_is_tolerated(self, repo: RepoHelper) -> None:
         _wt_A, wt_A1, _wt_S = self._tree(repo, sibling_conflicts=False)
         with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
@@ -713,7 +729,7 @@ class TestPropagateResumeScope:
         (wt_A1 / "a-only.txt").write_text("work in progress")
 
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="A"))
+            cmd_continue(cli_args(branch="A"))
 
         assert exc.value.code == 4
         assert "A1 edits shared" in repo.git("log", "--oneline", "A1")
@@ -722,7 +738,7 @@ class TestPropagateResumeScope:
 
         # Stashing only the unrelated path is safe, and leaves the replay intact.
         repo.git("stash", "push", "--", "a-only.txt", cwd=wt_A1)
-        cmd_propagate(_ns(branch="A"))
+        cmd_continue(cli_args(branch="A"))
 
         assert not _has_active_rebase(wt_A1)
         assert "A1 edits shared" in repo.git("log", "--oneline", "A1")
@@ -737,7 +753,7 @@ class TestPropagateResumeScope:
         repo.git("add", "shared.txt", cwd=wt_A1)
         (wt_A1 / "shared.txt").write_text("work in progress")
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="A"))
+            cmd_continue(cli_args(branch="A"))
 
         assert exc.value.code == 4
         assert exc.value.remedy is None
@@ -770,14 +786,14 @@ class TestPropagateResumeScope:
         assert _has_active_rebase(wt_C1)
         (wt_C1 / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_C1)
-        cmd_propagate(_ns(branch="R"))
+        cmd_continue(cli_args(branch="R"))
 
         assert not _has_active_rebase(wt_C1)
         assert repo.git("rev-parse", "C2") != c2_before  # the other child was propagated
         assert "R advances shared" in repo.git("log", "--oneline", "C2")
 
 
-class TestPropagateResumeGuards:
+class TestContinueGuards:
     def test_foreign_rebase_is_refused(self, repo: RepoHelper) -> None:
         # A descendant left mid-rebase onto something that is NOT its tree-parent (a hand-started
         # rebase) must be refused, not silently finished onto the wrong base.
@@ -804,7 +820,7 @@ class TestPropagateResumeGuards:
         assert _has_active_rebase(wt_A1)
 
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="A", yes=True))
+            cmd_continue(cli_args(branch="A"))
         assert exc.value.code == 4
         assert "not started by git-tree" in exc.value.message
         assert _has_active_rebase(wt_A1)  # left as-is
@@ -882,7 +898,7 @@ class TestPropagateResumeGuards:
         assert _has_active_rebase(wt_A1)
 
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="A", yes=True))
+            cmd_continue(cli_args(branch="A"))
 
         assert exc.value.code == 4
         # Name the gate: a blanket "no rebase is ever git-tree's" regression, which would break
@@ -891,13 +907,7 @@ class TestPropagateResumeGuards:
         assert _has_active_rebase(wt_A1)  # still theirs to finish or abort
 
     def test_named_branch_mid_am_is_refused(self, repo: RepoHelper, tmp_path) -> None:
-        """A `git am` in the NAMED branch's worktree must not be driven as if it were a resume.
-
-        `git am` uses `rebase-apply/` with no `onto` file, so ownership is unknowable.
-        `_require_clean_state` already treats that as foreign, but it only ever sees descendants;
-        the named branch reaches `_advance_branch` directly, which drove anything whose `onto`
-        could not be read.
-        """
+        """A `git am` uses `rebase-apply/` with no `onto` file, so ownership is unknown."""
         repo.commit("shared.txt", "original", "base")
         repo.git("branch", "A", "main")
         repo.set_parent("A", "main")
@@ -920,16 +930,14 @@ class TestPropagateResumeGuards:
         assert _has_active_rebase(wt_A)  # rebase-apply/ is in progress
 
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="A", yes=True))
+            cmd_continue(cli_args(branch="A"))
         assert exc.value.code == 4
-        # `_advance_branch`'s own wording, not `_require_clean_state`'s: the named branch must be
-        # refused by the gate that handles it directly.
         assert "git-tree did not start it" in exc.value.message
         assert _has_active_rebase(wt_A)  # the am is left for the user to finish or abort
 
     def test_resume_leaves_the_child_on_the_live_parent(self, repo: RepoHelper) -> None:
         """Committing to the parent while resolving a conflict is ordinary, and drift by itself is
-        legal. What is not legal is a `propagate` that exits ok having left drift it could remove.
+        legal. What is not legal is a `continue` that exits ok having left drift it could remove.
 
         The base the interrupted rebase replayed onto is the right thing to record when
         `--continue` finishes: those commits really did land there, and naming the parent's newer
@@ -966,7 +974,7 @@ class TestPropagateResumeGuards:
 
         (wt_A1 / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_A1)
-        cmd_propagate(_ns(branch="A"))  # returns ok today
+        cmd_continue(cli_args(branch="A"))
 
         assert not _has_active_rebase(wt_A1)
         # Both halves of "A1 is a child of A": the shape, and the boundary the next propagate
@@ -978,11 +986,7 @@ class TestPropagateResumeGuards:
         assert "A1 edits shared" in repo.git("log", "--oneline", "A1")
 
     def test_interactive_refusal_does_not_misreport_the_base(self, repo: RepoHelper) -> None:
-        """A wrong reason sends the user to check something that is already correct.
-
-        `_advance_branch` has one message for two rejections. Here `onto` *is* the tree-parent and
-        the rebase was refused for being interactive, so the text names the wrong problem.
-        """
+        """An interactive rebase onto the correct parent must not be blamed on the base."""
         repo.commit("shared.txt", "base", "base")
         repo.git("branch", "A", "main")
         repo.set_parent("A", "main")
@@ -995,13 +999,14 @@ class TestPropagateResumeGuards:
         assert _has_active_rebase(wt_A)
 
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="A", yes=True))
+            cmd_continue(cli_args(branch="A"))
 
         assert exc.value.code == 4
+        assert "interactive" in exc.value.message
         assert "not onto main" not in exc.value.message
 
 
-class TestPropagateNoDescendants:
+class TestContinueNoDescendants:
     def test_finishes_named_branch_only(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         """Resuming a --no-descendants rebase conflict finishes the named branch's own rebase
         (fork-commit included) but does not cascade into its descendants."""
@@ -1028,7 +1033,7 @@ class TestPropagateNoDescendants:
 
         (wt1 / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt1)
-        cmd_propagate(_ns(branch="dev1", no_descendants=True))
+        cmd_continue(cli_args(branch="dev1", no_descendants=True))
 
         dev1_log = repo.git("log", "--oneline", "dev1")
         assert "main modifies shared" in dev1_log
@@ -1036,17 +1041,3 @@ class TestPropagateNoDescendants:
 
         grandchild_log = repo.git("log", "--oneline", "grandchild")
         assert "main modifies shared" not in grandchild_log  # descendant left stale
-
-    def test_noop_when_not_mid_rebase(
-        self, repo: RepoHelper, monkeypatch, capsys, tmp_path
-    ) -> None:
-        repo.branch("dev1", parent="main")
-        repo.worktree("dev1", str(tmp_path / "wt-dev1"))
-        dev1_before = repo.git("rev-parse", "dev1")
-
-        cmd_propagate(_ns(branch="dev1", no_descendants=True))
-
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "not mid-rebase" in captured.err
-        assert repo.git("rev-parse", "dev1") == dev1_before

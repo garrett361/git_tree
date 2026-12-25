@@ -101,15 +101,15 @@ class TestErrorEnvelope:
         repo.git("commit", "-qm", "child edit", cwd=wt)
         repo.commit(conflict, "main", "main edit")
 
-        cmd = [sys.executable, "-m", "git_tree", "propagate", "main", "--json"]
-        stop = subprocess.run([*cmd, "-y"], capture_output=True)
+        cmd = [sys.executable, "-m", "git_tree"]
+        stop = subprocess.run([*cmd, "propagate", "main", "--json", "-y"], capture_output=True)
         assert stop.returncode == 3
         assert json.loads(stop.stdout)["error"]["conflicted_files"] == [conflict]
 
         (wt / conflict).write_text("main")
         repo.git("add", conflict, cwd=wt)
         (wt / extra).write_text("unstaged")
-        resume = subprocess.run(cmd, capture_output=True)
+        resume = subprocess.run([*cmd, "continue", "main", "--json"], capture_output=True)
         assert resume.returncode == 4
         assert f"  {extra}\n" in json.loads(resume.stdout)["error"]["message"]
 
@@ -134,7 +134,7 @@ class TestErrorEnvelope:
         assert err["branches"] == ["b"]
         assert err["conflicted_files"] == ["shared.txt"]
         assert err["worktree"]
-        assert err["remedy"] == ["git", "tree", "propagate", "main"]
+        assert err["remedy"] == ["git", "tree", "continue", "main"]
 
 
 class TestResume:
@@ -157,9 +157,9 @@ class TestResume:
         wt_b = self._stop_on_conflict(repo, capsys, tmp_path)
         (wt_b / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_b)
-        main(["propagate", "main", "--json"])  # resume: re-run the same command
+        main(["continue", "main", "--json"])
         obj = json.loads(capsys.readouterr().out)
-        assert obj["command"] == "propagate" and obj["ok"] is True
+        assert obj == {"command": "continue", "ok": True, "branches": ["b"]}
         assert "b change" in repo.git("log", "--oneline", "b")  # b is rebased onto main
         assert not _has_active_rebase(wt_b)  # rebase finished
 
@@ -168,7 +168,7 @@ class TestResume:
     ) -> None:
         # main -> {aconf, zclean}. `aconf` (alphabetically first, so processed first) conflicts;
         # `zclean` is a clean sibling queued *after* it and thus skipped by the aborted cascade.
-        # Re-running `propagate main` must resume the whole tree, not just aconf's (empty)
+        # Running `continue main` must resume the whole tree, not just aconf's (empty)
         # subtree, or zclean stays stale.
         repo.commit("shared.txt", "base", "base")
         repo.branch("aconf", parent="main")
@@ -191,7 +191,7 @@ class TestResume:
 
         (wt_a / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_a)
-        main(["propagate", "main", "--json"])  # resume spans main's whole subtree
+        main(["continue", "main", "--json"])  # resume spans main's whole subtree
         assert json.loads(capsys.readouterr().out)["ok"] is True
 
         main(["--json"])
@@ -204,7 +204,7 @@ class TestResume:
     ) -> None:
         # A resume whose subtree contains a worktree-less branch must produce a clean
         # precondition error, not a raw AssertionError deep in _rebase_branch. `propagate sub`
-        # conflicts in achild; resuming with `propagate main` legitimately spans the tree,
+        # conflicts in achild; resuming with `continue main` legitimately spans the tree,
         # reaching the worktree-less `nowt` (a descendant of main) and erroring cleanly.
         repo.commit("shared.txt", "base", "base")
         repo.branch("sub", parent="main")
@@ -227,7 +227,7 @@ class TestResume:
         (wt_c / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_c)
         with pytest.raises(SystemExit) as exc:
-            main(["propagate", "main", "--json"])
+            main(["continue", "main", "--json"])
         assert exc.value.code == 4  # nowt has no worktree -> clean precondition, not assert
         err = json.loads(capsys.readouterr().out)["error"]
         assert "nowt" in err["branches"]
@@ -235,7 +235,7 @@ class TestResume:
     def test_unresolved_conflicts_errors(self, repo: RepoHelper, capsys, tmp_path) -> None:
         self._stop_on_conflict(repo, capsys, tmp_path)  # leave it unresolved
         with pytest.raises(SystemExit) as exc:
-            main(["propagate", "main", "--json"])
+            main(["continue", "main", "--json"])
         assert exc.value.code == 4
         assert json.loads(capsys.readouterr().out)["error"]["kind"] == "unresolved_conflicts"
 
@@ -331,7 +331,7 @@ class TestCommandSchemas:
         noop_real = json.loads(capsys.readouterr().out)
         assert noop_dry == noop_real == {"command": "propagate", "ok": True, "branches": []}
 
-    def test_propagate_resume_schema_includes_stuck_branch_first(
+    def test_continue_schema_includes_stuck_branch_first(
         self, repo: RepoHelper, capsys, tmp_path
     ) -> None:
         repo.commit("shared.txt", "base", "base")
@@ -347,14 +347,14 @@ class TestCommandSchemas:
         capsys.readouterr()
 
         with pytest.raises(SystemExit) as exc:
-            main(["propagate", "feat", "--dry-run", "--json"])
+            main(["continue", "feat", "--dry-run", "--json"])
         assert exc.value.code == 4
         dry_err = json.loads(capsys.readouterr().out)
         with pytest.raises(SystemExit) as exc:
-            main(["propagate", "feat", "--json"])
+            main(["continue", "feat", "--json"])
         assert exc.value.code == 4
         real_cap = capsys.readouterr()
-        assert "Propagating from 'feat':" in real_cap.err
+        assert "Continuing from 'feat':" in real_cap.err
         assert "'leaf'" in real_cap.err
         real_err = json.loads(real_cap.out)
         assert dry_err == real_err
@@ -364,17 +364,17 @@ class TestCommandSchemas:
         (wt_feat / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_feat)
 
-        main(["propagate", "feat", "--no-descendants", "--dry-run", "--json"])
+        main(["continue", "feat", "--no-descendants", "--dry-run", "--json"])
         nd_dry = json.loads(capsys.readouterr().out)
-        assert nd_dry == {"command": "propagate", "ok": True, "branches": ["feat"]}
+        assert nd_dry == {"command": "continue", "ok": True, "branches": ["feat"]}
 
-        main(["propagate", "feat", "--dry-run", "--json"])
+        main(["continue", "feat", "--dry-run", "--json"])
         dry = json.loads(capsys.readouterr().out)
-        main(["propagate", "feat", "--json"])
+        main(["continue", "feat", "--json"])
         real = json.loads(capsys.readouterr().out)
-        assert dry == real == {"command": "propagate", "ok": True, "branches": ["feat", "leaf"]}
+        assert dry == real == {"command": "continue", "ok": True, "branches": ["feat", "leaf"]}
 
-    def test_propagate_resume_reports_only_processed_branches_after_hook_reparent(
+    def test_continue_reports_only_processed_branches_after_hook_reparent(
         self, repo: RepoHelper, capsys, tmp_path
     ) -> None:
         repo.commit("shared.txt", "base", "base")
@@ -396,9 +396,9 @@ class TestCommandSchemas:
 
         (wt_feat / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_feat)
-        main(["propagate", "feat", "--json"])
+        main(["continue", "feat", "--json"])
         obj = json.loads(capsys.readouterr().out)
-        assert obj == {"command": "propagate", "ok": True, "branches": ["feat"]}
+        assert obj == {"command": "continue", "ok": True, "branches": ["feat"]}
         assert repo.git("rev-parse", "leaf") == leaf_before
 
     def test_rebase_schema_matches_in_dry_run_and_real(
@@ -500,6 +500,8 @@ class TestUsageJsonEnvelope:
         ("argv", "expected_cmd"),
         [
             (["propagate", "--nope", "--json"], "propagate"),
+            (["propagate", "--no-descendants", "--json"], "propagate"),
+            (["continue", "--allow-stale-fork", "--json"], "continue"),
             (["rebase", "--json"], "rebase"),
             (["completions", "fish", "--json"], "completions"),
             (["split-parent", "--worktree", "x", "--no-worktree", "--json"], "split-parent"),

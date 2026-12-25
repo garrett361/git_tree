@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from git_tree._display import _subtree_lines
 from git_tree._engine import (
     _cascade_flags,
+    _continue_cmd,
     _propagate_descendants,
     _rebase_branch,
     _restore_stash_cmd,
@@ -78,7 +79,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
     "Rebase a branch + descendants onto new base",
     description="Reparent a branch onto a local target branch, replay its own commits there, "
     "and cascade to descendants. Reparenting is recorded before rebasing so a conflict resumes "
-    "via `git tree propagate <branch>`. Under --json, returns {branches} (affected branches, "
+    "via `git tree continue <branch>`. Under --json, returns {branches} (affected branches, "
     "parents first) in both real and --dry-run runs.",
     arguments=arguments,
 )
@@ -95,14 +96,14 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
             branch = current_branch()
         except TreeError:
             # A detached HEAD here usually means a prior `git tree rebase` conflicted and left this
-            # worktree mid-rebase. Rebase is never the resume verb, so point at the propagate that
+            # worktree mid-rebase. Rebase is never the resume verb, so point at the command that
             # is (naming the stuck branch). `git_ok` guards the non-repo case so we don't mask it.
             cwd = Path.cwd()
             if git_ok("rev-parse", "--git-dir", cwd=cwd) and _has_active_rebase(cwd):
                 stuck = _active_rebase_branch(cwd)
-                hint = "git tree propagate <branch>"
+                hint = "git tree continue <branch>"
                 if stuck:
-                    hint = shlex.join(["git", "tree", "propagate", stuck, *scope])
+                    hint = shlex.join(_continue_cmd(stuck, scope))
                 raise TreeError(
                     "This worktree is mid-rebase from an earlier `git tree rebase`. Resolve the "
                     f"conflicts and `git add`, then resume with: {hint}",
@@ -146,7 +147,7 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
         if args.fork is not None
         else _get_fork_commit(branch, old_parent, info.fork_commit if info else None)
     )
-    resume_cmd = ["git", "tree", "propagate", branch, *scope]
+    resume_cmd = _continue_cmd(branch, scope)
     flags = scope.copy()
     if args.fork is not None:
         flags.extend(["--fork", fork_point])
@@ -175,7 +176,7 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     # not cover this: it admits a resolved git-tree mid-rebase as a resume point, by design.
     if _has_active_rebase(info.worktree):
         # Same predicate the cascade uses, so the advice below cannot send the user to a
-        # `propagate` that then refuses this very worktree as foreign.
+        # `continue` that then refuses this very worktree as foreign.
         ours = _is_git_tree_rebase(info.worktree, old_parent)
         fix = (
             f"Resolve the conflicts and `git add` them, then run: {shlex.join(resume_cmd)}"
@@ -190,13 +191,13 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     # Rewriting `branch` invalidates any rebase in progress below it: its base is about to stop
     # being an ancestor of its parent, so the cascade would reach it and refuse it as a rebase
     # git-tree did not start, with no way back to this state. `_require_ready` below admits such a
-    # rebase as a resume point, which is right for `propagate` and wrong here, so refuse while it
+    # rebase as a resume point, which is right for `continue` and wrong here, so refuse while it
     # can still be finished, and before the reparent write.
     if stopped := _mid_rebase_branches(descendants, graph):
         lines = [f"Rebasing '{branch}' would invalidate a rebase already in progress below it:"]
         for d, wt in stopped:
             fix = (
-                f"finish it with: {shlex.join(['git', 'tree', 'propagate', d, *scope])}"
+                f"finish it with: {shlex.join(_continue_cmd(d, scope))}"
                 if _is_git_tree_rebase(wt, graph.parent_of.get(d))
                 else "not started by git-tree: finish it or `git rebase --abort` there"
             )
@@ -250,7 +251,7 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
 
     # Reparent + carry the remote BEFORE the rebase so a conflict leaves config pointing at
     # the intended new parent. That makes a conflict resumable the same way any propagate conflict
-    # is: `git tree propagate <branch>` (the reparent is already committed, so propagate finishes
+    # is: `git tree continue <branch>` (the reparent is already committed, so continue finishes
     # branch's own rebase onto target, then cascades to descendants).
     # Reparenting onto an out-of-tree target re-roots branch's tree; both roots come from the
     # pre-rebase in-memory graph, which the config write doesn't perturb.

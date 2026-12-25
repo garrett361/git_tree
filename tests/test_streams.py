@@ -274,7 +274,7 @@ class TestGraphWarningsOncePerInvocation:
         assert captured.out == ""
         assert captured.err.count("Warning: these branches have a deleted parent") == 1
 
-    def test_propagate_resume_warns_about_orphan_once(
+    def test_continue_warns_about_orphan_once(
         self, repo: RepoHelper, tmp_path: Path, capsys
     ) -> None:
         repo.commit("shared.txt", "base", "base")
@@ -299,7 +299,7 @@ class TestGraphWarningsOncePerInvocation:
         (wt_feat / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_feat)
 
-        main(["propagate", "feat"])
+        main(["continue", "feat"])
 
         captured = capsys.readouterr()
         assert captured.out == ""

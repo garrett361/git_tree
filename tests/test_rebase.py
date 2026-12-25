@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from git_tree._cmd_propagate import cmd_propagate
+from git_tree._cmd_continue import cmd_continue
 from git_tree._cmd_push import cmd_push
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._errors import ConflictError, TreeError
@@ -247,7 +247,7 @@ class TestRebase:
         with pytest.raises(ConflictError) as exc:
             cmd_rebase(_ns(target="main", no_descendants=True))
 
-        assert exc.value.remedy == ["git", "tree", "propagate", "dev1", "--no-descendants"]
+        assert exc.value.remedy == ["git", "tree", "continue", "dev1", "--no-descendants"]
 
     def test_rebase_diverged_parent_preserves_commits(
         self, repo: RepoHelper, monkeypatch, tmp_path
@@ -487,15 +487,15 @@ class TestNamedBranch:
             cmd_rebase(_ns(target="main", branch="B", yes=True))
 
         assert exc.value.code == 4
-        assert "git tree propagate B" in exc.value.message
+        assert "git tree continue B" in exc.value.message
         assert _has_active_rebase(wt_B)  # left alone
         assert discover().parent_of["B"] == "T"  # not reparented onto main
         assert "B edits shared" in repo.git("log", "--oneline", "B")  # commit not skipped away
 
-    def test_foreign_mid_rebase_is_not_sent_to_propagate(
+    def test_foreign_mid_rebase_is_not_sent_to_continue(
         self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
-        """`propagate` refuses a rebase git-tree did not start, so advising it would dead-end."""
+        """`continue` refuses a rebase git-tree did not start, so advising it would dead-end."""
         repo.commit("shared.txt", "original", "base shared")
         repo.git("branch", "U", "main")
         repo.checkout("U")
@@ -515,7 +515,7 @@ class TestNamedBranch:
 
         assert exc.value.code == 4
         assert "git rebase --abort" in exc.value.message
-        assert "propagate" not in exc.value.message
+        assert "git tree continue" not in exc.value.message
 
     def test_nonexistent_branch_is_named_as_such(self, repo: RepoHelper) -> None:
         with pytest.raises(TreeError) as exc:
@@ -535,7 +535,7 @@ class TestNamedBranch:
         """Rebasing a branch necessarily invalidates any rebase in progress below it.
 
         `_require_clean_state` admits a resolved git-tree mid-rebase as a resume point, which is
-        right for `propagate` and wrong here: by the time the cascade reaches C, B has been
+        right for `continue` and wrong here: by the time the cascade reaches C, B has been
         reparented and rewritten, so C's `onto` is no longer an ancestor of B and the run
         dead-ends on "git-tree did not start it". That state cannot be reached again through
         git-tree, and the advised `git rebase --abort` throws away C's resolution.
@@ -606,14 +606,14 @@ class TestRebaseStashAdvice:
         assert f"git stash apply {repo.git('rev-parse', 'refs/stash')}" in err
 
 
-class TestRebaseResumeViaPropagate:
-    """A `git tree rebase` conflict is resumed with `git tree propagate <branch>` (the reparent
-    is already committed, so propagate finishes the branch onto its new target and cascades)."""
+class TestRebaseResumeViaContinue:
+    """A `git tree rebase` conflict is resumed with `git tree continue <branch>` (the reparent
+    is already committed, so continue finishes the branch onto its new target and cascades)."""
 
     def test_phase1_conflict_resumed_and_cousin_untouched(
         self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
-        # `rebase B onto T` conflicts on B itself; resume with `propagate B`. Must finish B onto
+        # `rebase B onto T` conflicts on B itself; resume with `continue B`. Must finish B onto
         # T and leave T's drifted cousin C untouched (tight scope).
         repo.commit("shared.txt", "original", "base shared")
         repo.git("branch", "R", "main")
@@ -645,22 +645,22 @@ class TestRebaseResumeViaPropagate:
         with pytest.raises(ConflictError) as exc:
             cmd_rebase(_ns(target="T", yes=True))
         assert _has_active_rebase(wt_B)
-        assert exc.value.remedy == ["git", "tree", "propagate", "B"]
+        assert exc.value.remedy == ["git", "tree", "continue", "B"]
 
         (wt_B / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_B)
-        cmd_propagate(cli_args(branch="B", dry_run=False, no_auto_rerere=False, yes=False))
+        cmd_continue(cli_args(branch="B"))
 
         assert not _has_active_rebase(wt_B)
         assert discover().parent_of["B"] == "T"  # reparent stuck
         assert "T edits shared" in repo.git("log", "--oneline", "B")  # B finished onto T
         assert repo.git("rev-parse", "C") == c_before  # cousin untouched
 
-    def test_phase2_descendant_conflict_resumed_via_propagate(
+    def test_phase2_descendant_conflict_resumed_via_continue(
         self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:
         # `rebase B onto T` succeeds on B, then a descendant D conflicts. Resume with
-        # `propagate B` (message names it); D is finished.
+        # `continue B` (message names it); D is finished.
         repo.commit("shared.txt", "original", "base")
         repo.git("branch", "T", "main")
         repo.set_parent("T", "main")
@@ -688,9 +688,9 @@ class TestRebaseResumeViaPropagate:
             cmd_rebase(_ns(target="T", yes=True))
         assert not _has_active_rebase(wt_B)  # B finished
         assert _has_active_rebase(wt_D)  # D is the stuck one
-        assert exc.value.remedy == ["git", "tree", "propagate", "B"]
+        assert exc.value.remedy == ["git", "tree", "continue", "B"]
 
         (wt_D / "shared.txt").write_text("resolved")
         repo.git("add", "shared.txt", cwd=wt_D)
-        cmd_propagate(cli_args(branch="B", dry_run=False, no_auto_rerere=False, yes=False))
+        cmd_continue(cli_args(branch="B"))
         assert not _has_active_rebase(wt_D)

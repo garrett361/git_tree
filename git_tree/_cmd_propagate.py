@@ -1,21 +1,22 @@
-"""The `propagate` command: cascade to descendants, and resume an interrupted rebase."""
+"""The `propagate` command: start a cascade to descendants."""
 
 from __future__ import annotations
 
+import shlex
 import sys
 from typing import TYPE_CHECKING
 
 from git_tree._display import _subtree_lines
-from git_tree._engine import (
-    _advance_branch,
-    _cascade_flags,
-    _propagate_descendants,
-    _require_resumable_rebase,
-)
-from git_tree._errors import TreeError
-from git_tree._git import _get_fork_commit, _has_active_rebase, current_branch
+from git_tree._engine import _cascade_flags, _continue_cmd, _propagate_descendants
+from git_tree._errors import ErrorKind, TreeError
+from git_tree._git import _has_unmerged, _is_git_tree_rebase, current_branch
 from git_tree._graph import discover, warn_graph_diagnostics
-from git_tree._guards import _require_fresh_forks, _require_ready
+from git_tree._guards import (
+    _mid_rebase_branches,
+    _require_fresh_forks,
+    _require_healthy_submodules,
+    _require_ready,
+)
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -32,11 +33,6 @@ def arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--dry-run", action="store_true", help="Show what would be done")
     p.add_argument("--no-auto-rerere", action="store_true", help="Disable auto-continue via rerere")
     p.add_argument(
-        "--no-descendants",
-        action="store_true",
-        help="Finish branch's own interrupted rebase without cascading to its descendants",
-    )
-    p.add_argument(
         "--allow-stale-fork",
         action="store_true",
         help="Skip the check that refuses to replay a descendant from a stale fork",
@@ -48,8 +44,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
     "propagate",
     "Propagate changes to all descendants",
     description="Cascade a branch's changes to its descendants in topological order, replaying "
-    "only each branch's own commits. Also resumes an interrupted cascade: scoped to the named "
-    "branch's subtree (never sweeps siblings), skipping stale-fork checks and confirmation. "
+    "only each branch's own commits. If a rebase is in progress in this subtree, finish it "
+    "first. Use `git tree continue <branch>` for an interrupted cascade. "
     "Under --json, returns {branches} (affected branches, parents first) in both real and "
     "--dry-run runs.",
     arguments=arguments,
@@ -60,88 +56,47 @@ def cmd_propagate(args: argparse.Namespace) -> dict:
     warn_graph_diagnostics(graph)
 
     descendants = graph.downstream_from(branch)
-    flags = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
-    resume_cmd = ["git", "tree", "propagate", branch, *flags]
+    flags = _cascade_flags(no_descendants=False, no_auto_rerere=args.no_auto_rerere)
+    resume_cmd = _continue_cmd(branch, flags)
+    stopped = dict(_mid_rebase_branches([branch, *descendants], graph))
+    if stopped:
+        _require_healthy_submodules(list(stopped), graph)
+        lines = ["Cannot propagate while a rebase is in progress:"]
+        lines.extend(f"  '{b}'  (in: {wt})" for b, wt in stopped.items())
+        remedy = None
+        kind = ErrorKind.PRECONDITION
+        if any(not _is_git_tree_rebase(wt, graph.parent_of.get(b)) for b, wt in stopped.items()):
+            lines.append("A rebase not started by git-tree must be finished or aborted there.")
+        else:
+            _require_ready([d for d in descendants if d not in stopped], graph, resume_cmd)
+            if any(_has_unmerged(wt) for wt in stopped.values()):
+                kind = ErrorKind.UNRESOLVED_CONFLICTS
+                lines.append("Resolve the conflicts and `git add` the files.")
+            lines.append(f"Resume with: {shlex.join(resume_cmd)}")
+            if not args.dry_run and len(stopped) == 1:
+                remedy = resume_cmd
+        raise TreeError("\n".join(lines), code=4, kind=kind, branches=list(stopped), remedy=remedy)
 
-    # `propagate` is also the universal resume: if a conflict stopped an earlier cascade, the
-    # user resolves + `git add` and re-runs this command, which finishes the interrupted rebase
-    # before continuing. The stuck branch is either `branch` itself (a `git tree rebase` left it
-    # mid-rebase) or one of its descendants.
-    info = graph.branches.get(branch)
-    named_mid = bool(info and info.worktree and _has_active_rebase(info.worktree))
-    descendant_mid = any(
-        (di := graph.branches.get(d)) and di.worktree and _has_active_rebase(di.worktree)
-        for d in descendants
-    )
-    # --no-descendants never touches descendants, so an unrelated descendant's own mid-rebase
-    # state should not affect this call's resume/confirmation behavior.
-    is_resume = named_mid if args.no_descendants else (named_mid or descendant_mid)
-
-    if args.no_descendants:
-        # A leaf left mid-rebase by `git tree rebase` still needs finishing; anything else about
-        # descendants is out of scope for this call.
-        if not named_mid:
-            print(f"Branch '{branch}' is not mid-rebase. Nothing to finish.", file=sys.stderr)
-            return {"branches": []}
-    # A leaf left mid-rebase by `git tree rebase` still needs finishing, so don't take the
-    # empty-subtree shortcut when `branch` itself is the stuck one.
-    elif not descendants and not named_mid:
+    if not descendants:
         print("No descendants to propagate to.", file=sys.stderr)
         return {"branches": []}
-    else:
-        _require_ready(descendants, graph, resume_cmd)
-        # A resume continues a cascade whose descendants were all checked before it started;
-        # a half-replayed range would only misread.
-        if not is_resume and not args.allow_stale_fork:
-            _require_fresh_forks(descendants, graph, dry_run=args.dry_run)
 
-    planned = ([branch] if named_mid else []) + ([] if args.no_descendants else descendants)
+    _require_ready(descendants, graph, ["git", "tree", "propagate", branch, *flags])
+    if not args.allow_stale_fork:
+        _require_fresh_forks(descendants, graph, dry_run=args.dry_run)
 
     print(f"Propagating from '{branch}':", file=sys.stderr)
-    if args.no_descendants:
-        print("  (descendants skipped: --no-descendants)", file=sys.stderr)
-    else:
-        for line in _subtree_lines(graph, branch, show_counts=True):
-            print(line, file=sys.stderr)
+    for line in _subtree_lines(graph, branch, show_counts=True):
+        print(line, file=sys.stderr)
     print(file=sys.stderr)
 
     if args.dry_run:
-        if named_mid:
-            assert info is not None and info.worktree is not None
-            _require_resumable_rebase(
-                branch, graph.parent_of.get(branch), info.worktree, resume_cmd
-            )
-        return {"branches": planned}
-    # A resume continues an already-confirmed cascade — don't re-prompt (this also keeps the
-    # agent `remedy` runnable without -y). Only a fresh propagate asks.
-    if not is_resume and not _proceed(args, "Proceed?"):
+        return {"branches": descendants}
+    if not _proceed(args, "Proceed?"):
         return {"branches": []}
-    auto_rerere = not args.no_auto_rerere
 
     print(file=sys.stderr)
-    processed: list[str] = []
-    if named_mid:
-        assert info is not None
-        parent = graph.parent_of.get(branch)
-        if parent is None:
-            raise TreeError(
-                f"Branch '{branch}' is mid-rebase but has no tree-parent; finish it with "
-                f"`git rebase --continue` in its worktree.",
-                code=4,
-            )
-        _advance_branch(
-            branch,
-            parent,
-            info,
-            _get_fork_commit(branch, parent, info.fork_commit),
-            auto_rerere=auto_rerere,
-            resume_cmd=resume_cmd,
-        )
-        processed.append(branch)
-        graph = discover()  # branch's tip/fork moved; re-read before cascading
-    if not args.no_descendants:
-        results = _propagate_descendants(
-            branch, graph, auto_rerere=auto_rerere, resume_cmd=resume_cmd
-        )
-        processed.extend(child for child, _ in results)
-    return {"branches": processed}
+    results = _propagate_descendants(
+        branch, graph, auto_rerere=not args.no_auto_rerere, resume_cmd=resume_cmd
+    )
+    return {"branches": [child for child, _ in results]}

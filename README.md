@@ -44,13 +44,13 @@ Run `git tree -h` for the full command list and JSON contract, and `git tree <cm
 
 - **Inspect**: `git tree` shows branch status across the tree; `log` shows a `git log` graph for the tree.
 - **Shape**: `branch` creates a new child branch with a worktree; `split-parent` and `split-child` split the current branch into parent and child; `attach` and `detach` link or unlink a branch; `remove` deletes a subtree's worktrees and unregisters its branches (keeping refs); `rebuild` recreates a corrupted worktree from its branch tip.
-- **Cascade and push**: `propagate` cascades a branch's changes to its descendants (and resumes after a conflict); `rebase` reparents a branch onto a new base, rebases it there, and cascades; `push` force-pushes a branch and its descendants with lease checks.
+- **Cascade and push**: `propagate` cascades a branch's changes to its descendants. `continue` resumes an interrupted cascade after a conflict. `rebase` reparents a branch onto a new base, rebases it there, and cascades; `push` force-pushes a branch and its descendants with lease checks.
 - **Tooling**: `install`, `skills`, `manpage`, and `completions` install or list bundled agent skills and the man page, and emit shell completions. Diagnostics (echoed git commands, previews, prompts, warnings, errors) always go to stderr; scripts and AI agents can pass `--json` on any command except `log`, `manpage`, and `completions` for one JSON object on stdout.
 
 > [!WARNING]
 > These commands touch more than the current branch:
 >
-> - **`propagate`, `rebase`, `push`**: act on the named branch (default: current) and all its descendants, rebasing or force-pushing the whole subtree.
+> - **`propagate`, `continue`, `rebase`, `push`**: act on the named branch (default: current) and all its descendants, rebasing or force-pushing the whole subtree.
 > - **`remove`**: deletes worktrees and unregisters the entire subtree (branch refs are kept).
 > - **`split-child`**: rewinds the current branch with `git reset --hard` and re-points its existing child branches onto the new branch.
 
@@ -131,7 +131,7 @@ The middle step is the part `attach` and `propagate` don't do.
 
 ### Resuming after a conflict
 
-When a `propagate` or `rebase` hits a merge conflict, the cascade stops with one worktree mid-rebase and prints the exact command to resume with. Resolve the conflicts and `git add` them, then **re-run `git tree propagate <branch>`**, naming the branch you were operating on. git-tree finishes the interrupted rebase for you (no raw `git rebase --continue`) and continues the cascade, scoped to that branch's subtree. A `rebase` conflict resumes the same way: the reparent is already recorded when it stops, so `git tree propagate <branch>` finishes the branch's rebase onto its new target and cascades.
+When `propagate` or `rebase` hits a conflict, resolve it in the worktree git-tree names and stage the files with `git add`. Run the printed **`git tree continue <branch>`** command with any flags it includes. Use the branch you started from so the cascade reaches the rest of its subtree. If `rebase` stopped while moving that branch, git-tree has already recorded the new parent and finishes the interrupted rebase first.
 
 ```
 # You add commits to the `dataloader` worktree and propagate the change down.
@@ -144,10 +144,10 @@ git tree propagate dataloader
       └── sampler                     └── sampler  (not reached yet)
 
 # Resolve the conflict in augment's worktree, `git add` the files,
-# and finish with `git tree propagate dataloader` (no need for `git rebase --continue`).
+# and finish with `git tree continue dataloader` (no need for `git rebase --continue`).
 # augment's rebase finishes and propagation continues to sampler.
 
-git tree propagate dataloader
+git tree continue dataloader
 
   * dataloader                   * dataloader
   └── augment              →      └── augment      (resolved + rebased)

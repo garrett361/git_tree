@@ -207,7 +207,7 @@ def _refuse_unfinished_replay(
         *(f"  {f}" for f in files),
         "`git rebase --continue` refuses while they are unstaged and `git rebase --skip` would",
         "discard them. Save the unstaged edits separately, preserving the staged resolution.",
-        f"Then re-run: {shlex.join(resume_cmd)}",
+        f"Then run: {shlex.join(resume_cmd)}",
     ]
     if stash:
         lines.append(f"Restore the earlier stash with: {_restore_stash_cmd(cwd, stash)}")
@@ -225,7 +225,7 @@ def _conflict_exit(
     remedy = None
     if files and _active_rebase_branch(cwd) == child and _is_git_tree_rebase(cwd, parent):
         remedy = resume_cmd
-        lines.append(f"Resolve the conflicts in {cwd} and `git add` them, then re-run:")
+        lines.append(f"Resolve the conflicts in {cwd} and `git add` them, then run:")
         lines.append(f"    {shlex.join(resume_cmd)}")
         lines.append(
             "git-tree finishes the rebase for you; no need to run `git rebase --continue` yourself."
@@ -313,29 +313,18 @@ def _require_resumable_rebase(
     return actual_onto
 
 
-def _advance_branch(
+def _resume_branch(
     branch: str,
     parent: str,
     info: BranchInfo,
-    fork_point: str,
+    actual_onto: str,
     *,
     auto_rerere: bool,
     resume_cmd: list[str],
 ) -> RebaseResult:
-    """Make `branch` rebased onto `parent`.
-
-    Finishes an in-progress rebase if one is active in its worktree, else starts a fresh one.
-    After finishing, it rebases onto `parent` as usual, so a parent that moved while the rebase
-    was interrupted still reaches `branch`.
-    """
+    """Finish the interrupted rebase, then replay from its actual base onto the live parent."""
     cwd = info.worktree
     assert cwd is not None
-    if not _has_active_rebase(cwd):
-        return _rebase_branch(
-            branch, parent, fork_point, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd
-        )
-
-    actual_onto = _require_resumable_rebase(branch, parent, cwd, resume_cmd)
     rr = _rerere_args(auto_rerere)
     git_echo(*rr, "rebase", "--continue", cwd=cwd, env={"GIT_EDITOR": "true"})
     if _has_active_rebase(cwd):
@@ -366,12 +355,17 @@ def _cascade_flags(*, no_descendants: bool, no_auto_rerere: bool) -> list[str]:
     return flags
 
 
+def _continue_cmd(branch: str, flags: list[str]) -> list[str]:
+    return ["git", "tree", "continue", branch, *flags]
+
+
 def _propagate_descendants(
     branch: str,
     graph: Graph,
     *,
     auto_rerere: bool,
     resume_cmd: list[str],
+    resuming: frozenset[str] = frozenset(),
 ) -> list[tuple[str, str]]:
     descendants = graph.downstream_from(branch)
     results: list[tuple[str, str]] = []
@@ -381,11 +375,23 @@ def _propagate_descendants(
     for child in descendants:
         parent = graph.parent_of[child]
         info = graph.branches[child]
-        fork_point = _get_fork_commit(child, parent, info.fork_commit)
-        r = _advance_branch(
-            child, parent, info, fork_point, auto_rerere=auto_rerere, resume_cmd=resume_cmd
-        )
         assert info.worktree is not None
+        if _has_active_rebase(info.worktree) != (child in resuming):
+            raise TreeError(
+                f"Rebase state changed in '{child}' during the cascade. Check {info.worktree}.",
+                code=4,
+                branches=[child],
+            )
+        if child in resuming:
+            onto = _require_resumable_rebase(child, parent, info.worktree, resume_cmd)
+            r = _resume_branch(
+                child, parent, info, onto, auto_rerere=auto_rerere, resume_cmd=resume_cmd
+            )
+        else:
+            fork = _get_fork_commit(child, parent, info.fork_commit)
+            r = _rebase_branch(
+                child, parent, fork, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd
+            )
         text = (
             f"rebased (stash pop conflict; restore with: "
             f"{_restore_stash_cmd(info.worktree, r.unpopped_stash)})"

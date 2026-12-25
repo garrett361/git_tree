@@ -422,7 +422,17 @@ class TestCompletionGeneration:
         zsh = _render_completions(_build_parser(), "zsh")
         bash = _render_completions(_build_parser(), "bash")
         foreach = "git for-each-ref --format='%(refname:short)' refs/heads/"
-        for name in ("propagate", "rebase", "attach", "detach", "remove", "rebuild", "push"):
+        commands = (
+            "propagate",
+            "continue",
+            "rebase",
+            "attach",
+            "detach",
+            "remove",
+            "rebuild",
+            "push",
+        )
+        for name in commands:
             assert "__git_heads" in self._arm(zsh, name)
             assert foreach in self._arm(bash, name)
         assert ":parent:__git_heads" in self._arm(zsh, "attach")
@@ -565,7 +575,7 @@ class TestHelpCompleteness:
         subs = _subparsers()
         rebase_help = subs["rebase"].format_help()
         assert "Local branch to rebase onto" in rebase_help
-        assert "git tree propagate <branch>" in rebase_help
+        assert "git tree continue <branch>" in rebase_help
 
         log_help = subs["log"].format_help()
         assert "current branch's tree" in log_help
@@ -591,7 +601,10 @@ class TestHelpCompleteness:
         assert "Refuses existing branches" in branch_help
 
         propagate_help = subs["propagate"].format_help()
-        assert "subtree" in propagate_help and "siblings" in propagate_help
+        assert "--no-descendants" not in propagate_help
+        continue_help = subs["continue"].format_help()
+        assert "subtree" in continue_help and "siblings" in continue_help
+        assert "--no-descendants" in continue_help and "--allow-stale-fork" not in continue_help
 
         push_help = subs["push"].format_help()
         assert "skipped" in push_help and "ancestor_not_pushed" in push_help

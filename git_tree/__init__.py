@@ -5,6 +5,7 @@ rather than a subcommand, and cli.py imports it directly."""
 
 import git_tree._cmd_attach
 import git_tree._cmd_branch
+import git_tree._cmd_continue
 import git_tree._cmd_detach
 import git_tree._cmd_install
 import git_tree._cmd_log

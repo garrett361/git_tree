@@ -29,6 +29,7 @@ RANK = {
     "_cmd_skills": 4,
     "_cmd_tree": 4,
     "_cmd_branch": 4,
+    "_cmd_continue": 4,
     "_cmd_attach": 4,
     "_cmd_detach": 4,
     "_cmd_remove": 4,

@@ -79,9 +79,9 @@ This deletes the entire worktree, recreates it from the branch tip, and initiali
 
 ## `rebase_in_progress: true`
 
-Two cases, distinguished by what git-tree says when you re-run the cascade:
+Check whether git-tree owns the rebase before resuming.
 
-- A git-tree cascade waiting to resume: follow the `git-tree-propagate` skill.
+- For a paused git-tree cascade, follow the `git-tree-propagate` skill to resolve conflicts and run `git tree continue <branch>` with the original scope.
 - `a rebase not started by git-tree is in progress`: git-tree will not drive a hand-started
   rebase. Finish it or `git rebase --abort` in the named worktree, then re-run.
 

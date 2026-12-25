@@ -128,7 +128,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
         raise TreeError(
             f"Branch '{target}' is mid-rebase in {wt_path}. Rebuilding discards it, along with "
             f"every conflict already resolved in it (the branch ref has not moved, so that work "
-            f"exists only here).\nFinish it (`git tree propagate {shlex.quote(target)}`) or "
+            f"exists only here).\nFinish it (`git tree continue {shlex.quote(target)}`) or "
             f"`git rebase --abort` there, or re-run with --force.",
             code=4,
         )

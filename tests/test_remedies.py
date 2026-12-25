@@ -9,7 +9,7 @@ import pytest
 from git_tree._git import _has_active_rebase
 from git_tree.cli import main
 
-from .conftest import RepoHelper
+from .conftest import RepoHelper, stopped_rebase
 
 
 def _run_json_error(argv: list[str], capsys, expected_code: int = 4) -> dict:
@@ -47,7 +47,7 @@ def test_rebase_resume_preserves_fork_and_scope(repo: RepoHelper, capsys) -> Non
     flags = ["--no-descendants", "--no-auto-rerere"]
     cmd = ["rebase", "main", "série", "--fork", fork, "--allow-stale-fork", *flags, "-y"]
     err = _run_json_error(cmd, capsys, 3)
-    assert err["remedy"] == ["git", "tree", "propagate", "série", *flags]
+    assert err["remedy"] == ["git", "tree", "continue", "série", *flags]
     blocked = _run_json_error(["rebase", "main", "série", *flags], capsys)
     assert shlex.split(blocked["message"].split("then run: ")[1]) == err["remedy"]
     (wt / path).write_text("resolved")
@@ -78,7 +78,11 @@ def test_propagate_resume_then_retry_blocked_rebase(repo: RepoHelper, capsys) ->
 
     cmd = ["propagate", "b", "--no-auto-rerere", "-y"]
     conflict = _run_json_error(cmd, capsys, 3)
-    assert conflict["remedy"] == ["git", "tree", "propagate", "b", "--no-auto-rerere"]
+    assert conflict["remedy"] == ["git", "tree", "continue", "b", "--no-auto-rerere"]
+    refused = _run_json_error(cmd, capsys)
+    assert refused["remedy"] == conflict["remedy"]
+    assert refused["kind"] == "unresolved_conflicts"
+    assert "remedy" not in _run_json_error([*cmd, "--dry-run"], capsys)
     blocked = [
         "rebase",
         "target",
@@ -96,7 +100,7 @@ def test_propagate_resume_then_retry_blocked_rebase(repo: RepoHelper, capsys) ->
 
     (wt / "shared").write_text("resolved")
     repo.git("add", "shared", cwd=wt)
-    _run_remedy(conflict["remedy"])
+    _run_remedy(refused["remedy"])
     assert not _has_active_rebase(wt)
     assert repo.git("log", "--format=%s", "b..c") == "child edit"
     assert repo.git("show", "c:shared") == "resolved"
@@ -124,7 +128,7 @@ def test_rebase_resume_after_descendant_conflict(repo: RepoHelper, capsys) -> No
     cmd = ["rebase", "main", "b", "--fork", fork, "--no-auto-rerere", "-y"]
     err = _run_json_error(cmd, capsys, 3)
     assert err["branch"] == "c"
-    assert err["remedy"] == ["git", "tree", "propagate", "b", "--no-auto-rerere"]
+    assert err["remedy"] == ["git", "tree", "continue", "b", "--no-auto-rerere"]
     (wt / "shared").write_text("resolved")
     repo.git("add", "shared", cwd=wt)
     _run_remedy(err["remedy"])
@@ -133,6 +137,50 @@ def test_rebase_resume_after_descendant_conflict(repo: RepoHelper, capsys) -> No
     assert repo.git("log", "--format=%s", "main..c").splitlines() == ["child edit", "add keep"]
     assert repo.git("show", "c:shared") == "resolved"
     assert repo.git("config", "branch.c.tree-fork-commit") == repo.git("rev-parse", "b")
+
+
+@pytest.mark.parametrize("branch", ["main", "A"])
+def test_propagate_refuses_staged_rebase_and_offers_continue(
+    repo: RepoHelper, capsys, tmp_path, branch: str
+) -> None:
+    wt = stopped_rebase(repo, tmp_path)
+    before = repo.git("rev-parse", "A")
+    cmd = ["propagate", branch, "--no-auto-rerere", "--allow-stale-fork", "-y"]
+    err = _run_json_error(cmd, capsys)
+    assert err["branches"] == ["A"]
+    assert err["remedy"] == ["git", "tree", "continue", branch, "--no-auto-rerere"]
+    assert _has_active_rebase(wt)
+    assert repo.git("rev-parse", "A") == before
+    _run_remedy(err["remedy"])
+    assert not _has_active_rebase(wt)
+    assert repo.git("config", "branch.A.tree-fork-commit") == repo.head
+
+
+def test_second_conflict_keeps_original_continue_scope(repo: RepoHelper, capsys) -> None:
+    repo.commit("first", "base")
+    repo.commit("second", "base")
+    repo.branch("child", parent="main")
+    repo.checkout("child")
+    repo.commit("first", "child")
+    repo.commit("second", "child")
+    repo.checkout("main")
+    wt = repo.worktree("child")
+    repo.commit("first", "main")
+    repo.commit("second", "main")
+
+    flags = ["--no-descendants", "--no-auto-rerere"]
+    err = _run_json_error(["rebase", "main", "child", *flags, "-y"], capsys, 3)
+    assert err["conflicted_files"] == ["first"]
+    (wt / "first").write_text("resolved")
+    repo.git("add", "first", cwd=wt)
+    again = _run_json_error(err["remedy"][2:], capsys, 3)
+    assert again["conflicted_files"] == ["second"]
+    assert again["remedy"] == ["git", "tree", "continue", "child", *flags]
+    (wt / "second").write_text("resolved")
+    repo.git("add", "second", cwd=wt)
+    _run_remedy(again["remedy"])
+    assert repo.git("show", "child:first") == repo.git("show", "child:second") == "resolved"
+    assert repo.git("config", "branch.child.tree-fork-commit") == repo.head
 
 
 def test_stash_conflict_offers_no_resume(repo: RepoHelper, capsys) -> None:
@@ -263,7 +311,7 @@ def test_whitespace_only_conflict_yields_and_executes_resume_remedy(
 
     err = _run_json_error(["propagate", "main", *extra, "-y"], capsys, 3)
     assert err["conflicted_files"] == [name]
-    assert err["remedy"] == ["git", "tree", "propagate", "main", *extra]
+    assert err["remedy"] == ["git", "tree", "continue", "main", *extra]
     assert _has_active_rebase(wt)
 
     (wt / name).write_text("resolved")
