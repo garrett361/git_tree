@@ -52,24 +52,43 @@ def _run(
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     extra = {**(env or {}), "TERM": "dumb"} if _COLOR_DISABLED else env
-    return subprocess.run(
+    raw = subprocess.run(
         args,
-        check=check,
         capture_output=True,
-        text=True,
         cwd=cwd,
         env={**os.environ, **extra} if extra else None,
     )
+    result = subprocess.CompletedProcess(
+        raw.args, raw.returncode, os.fsdecode(raw.stdout), os.fsdecode(raw.stderr)
+    )
+    if check:
+        result.check_returncode()
+    return result
 
 
 def git(*args: str, cwd: Path | str | None = None, check: bool = True) -> str:
     result = _run("git", *args, cwd=cwd, check=check)
-    return result.stdout.strip()
+    return result.stdout.removesuffix("\n")
 
 
 def git_lines(*args: str, cwd: Path | str | None = None) -> list[str]:
     out = git(*args, cwd=cwd)
-    return out.splitlines() if out else []
+    return out.split("\n") if out else []
+
+
+def git_path(*args: str, cwd: Path | None = None) -> Path:
+    """Resolve a path from git rev-parse relative to the queried worktree."""
+    path = Path(git("rev-parse", *args, cwd=cwd))
+    return cwd / path if cwd else path
+
+
+def _nul_records(out: str) -> list[str]:
+    return out.removesuffix("\0").split("\0") if out else []
+
+
+def git_nul(*args: str, cwd: Path | str | None = None, check: bool = True) -> list[str]:
+    """Read NUL-delimited records from a git command with -z."""
+    return _nul_records(_run("git", *args, cwd=cwd, check=check).stdout)
 
 
 def git_ok(*args: str, cwd: Path | str | None = None) -> bool:
@@ -133,8 +152,7 @@ def git_echo_ok(
 
 def _git_dir(cwd: Path) -> Path:
     """Absolute path to the git dir of the working tree containing `cwd`."""
-    git_dir = git("rev-parse", "--git-dir", cwd=cwd)
-    return Path(git_dir) if Path(git_dir).is_absolute() else cwd / git_dir
+    return git_path("--git-dir", cwd=cwd)
 
 
 def _is_conflict(xy: str) -> bool:
@@ -172,14 +190,17 @@ def _worktree_status(
     extra = [f"--ignore-submodules={ignore_submodules}"] if ignore_submodules is not None else []
     if untracked_files is not None:
         extra.append(f"--untracked-files={untracked_files}")
-    proc = _run("git", "status", "--porcelain", *extra, cwd=wt)
+    proc = _run("git", "status", "--porcelain", "-z", *extra, cwd=wt)
     if fail_on_warning and proc.stderr:
         raise TreeError(proc.stderr.strip(), code=4)
-    out = proc.stdout.rstrip("\n")
+    entries = _nul_records(proc.stdout)
     staged = modified = untracked = conflicted = 0
-    for line in out.split("\n") if out else ():
-        xy = line[:2]
+    records = iter(entries)
+    for entry in records:
+        xy = entry[:2]
         x, y = xy
+        if x in "RC" or y in "RC":
+            next(records)
         if _is_conflict(xy):
             conflicted += 1
         elif x in "MADRCT":  # include T (type-change), e.g. file <-> symlink
@@ -188,7 +209,7 @@ def _worktree_status(
             untracked += 1
         elif y not in (" ", "!", "U"):
             modified += 1
-    return WorktreeStatus(staged, modified, untracked, conflicted, dirty=bool(out))
+    return WorktreeStatus(staged, modified, untracked, conflicted, dirty=bool(entries))
 
 
 def _config_bool(key: str, *, cwd: Path | str | None = None) -> bool:
@@ -206,11 +227,8 @@ def _gitlink_paths(commit: str, *, cwd: Path | str | None = None) -> list[str]:
     recursion at all (git removes the directory and exits 0). An unchanged gitlink still
     counts, so this is the whole set, not just the ones the reset would change.
     """
-    raw = git("ls-tree", "-r", "-z", "--full-tree", commit, cwd=cwd)
     paths = []
-    for entry in raw.split("\0"):
-        if not entry:
-            continue
+    for entry in git_nul("ls-tree", "-r", "-z", "--full-tree", commit, cwd=cwd):
         # `<mode> SP <type> SP <object> TAB <path>`; -z leaves the path unquoted, and splitting
         # on the tab keeps paths containing spaces intact.
         meta, _, path = entry.partition("\t")
@@ -292,7 +310,7 @@ def current_branch() -> str:
     if proc.returncode != 0:
         stderr = proc.stderr.removesuffix("\n")
         raise TreeError(f"Could not determine the current branch.\n{stderr}")
-    name = proc.stdout.strip()
+    name = proc.stdout.removesuffix("\n")
     if name == "HEAD":
         # Detached HEAD: rev-parse --abbrev-ref prints the literal "HEAD".
         # Don't let callers operate on (or write config for) a branch named HEAD.
@@ -350,9 +368,8 @@ def _all_branch_config() -> dict[str, dict[str, str]]:
     for the variable and keep everything before it as the name. `-z` NUL-delimits records and
     newline-separates each key from its value, so a value containing `=` stays unambiguous.
     """
-    raw = git("config", "--list", "-z", check=False)
     result: dict[str, dict[str, str]] = {}
-    for record in raw.split("\0"):
+    for record in git_nul("config", "--list", "-z", check=False):
         if not record.startswith("branch."):
             continue
         key, _, value = record.partition("\n")
@@ -372,14 +389,12 @@ def _has_active_rebase(cwd: Path) -> bool:
 
 
 def _rebase_state_file(cwd: Path, name: str) -> str | None:
-    """Read git's in-progress-rebase state file `<backend>/<name>`, trying the merge backend
-    (`rebase-merge/`) first, then the legacy `am` backend (`rebase-apply/`). Returns the stripped
-    contents, or None if no rebase is in progress, the file is absent, or it is empty."""
+    """Read a rebase state file without its final newline, returning None if missing or empty."""
     git_dir_path = _git_dir(cwd)
     for backend in ("rebase-merge", "rebase-apply"):
         state_file = git_dir_path / backend / name
         if state_file.exists():
-            return state_file.read_text().strip() or None
+            return os.fsdecode(state_file.read_bytes()).removesuffix("\n") or None
     return None
 
 
@@ -462,7 +477,7 @@ def _is_interactive_rebase(cwd: Path) -> bool:
     if _rebase_state_file(cwd, "amend") is not None:
         return True
     for name in ("done", "git-rebase-todo"):
-        for line in (_rebase_state_file(cwd, name) or "").splitlines():
+        for line in (_rebase_state_file(cwd, name) or "").split("\n"):
             verb = line.strip().split(" ")[0]
             if verb and not verb.startswith("#") and verb not in ("pick", "p"):
                 return True
@@ -517,7 +532,7 @@ def _is_git_tree_rebase(cwd: Path, parent: str | None) -> bool:
 
 def _has_unmerged(cwd: Path) -> bool:
     """True if the worktree has unmerged (conflicted) index entries."""
-    return bool(git("ls-files", "--unmerged", cwd=cwd, check=False).strip())
+    return bool(git_nul("ls-files", "--unmerged", "-z", cwd=cwd, check=False))
 
 
 def _stash_push_if_created(cwd: Path) -> str | None:
@@ -541,11 +556,10 @@ def _submodule_paths(worktree: Path) -> list[str]:
     try:
         if gitmodules.is_symlink() or (gitmodules.exists() and not gitmodules.is_file()):
             raise TreeError(f"Expected a regular file at {gitmodules}", code=4)
-        with gitmodules.open(encoding="utf-8") as stream:
-            cfg.read_file(stream)
+        cfg.read_string(os.fsdecode(gitmodules.read_bytes()), source=str(gitmodules))
     except FileNotFoundError:
         return []
-    except (configparser.Error, UnicodeDecodeError, OSError) as err:
+    except (configparser.Error, OSError) as err:
         # git accepts things configparser rejects, a repeated `[submodule "x"]` section among
         # them, and this escaping uncaught would mean a traceback and no JSON envelope. Callers
         # that use this to decide whether deleting is safe must treat it as "cannot prove clean".
@@ -574,8 +588,8 @@ def _check_submodule_health(worktree: Path, submodule_path: str) -> bool:
         return False
     # It's a file containing a gitdir: pointer
     try:
-        content = dot_git.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeError):
+        content = os.fsdecode(dot_git.read_bytes().rstrip(b"\r\n"))
+    except OSError:
         return False
     if not content.startswith("gitdir: "):
         return False

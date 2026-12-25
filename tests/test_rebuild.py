@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shlex
+import shutil
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,35 @@ from .conftest import RepoHelper, add_submodule, allow_file_protocol, cli_args, 
 
 def _ns(branch: str, force: bool = False) -> object:
     return cli_args(branch=branch, yes=True, force=force)
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\r"])
+def test_rebuild_and_remove_preserve_worktree_path(
+    repo: RepoHelper, tmp_path, separator: str
+) -> None:
+    sibling = tmp_path / "twin"
+    sibling.mkdir()
+    sentinel = sibling / "keep.txt"
+    sentinel.write_text("unrelated")
+    repo.branch("feat", parent="main")
+    wt = repo.worktree("feat", f"twin{separator}tail")
+    assert discover().worktree_of["feat"] == wt
+
+    cmd_rebuild(_ns("feat"))
+    assert (wt / "init.txt").read_text() == "init"
+    assert sentinel.read_text() == "unrelated"
+
+    shutil.rmtree(wt)
+    with pytest.raises(TreeError) as exc:
+        cmd_rebuild(_ns("feat"))
+    add = exc.value.message.split("\n")[-1]
+    assert shlex.split(add) == ["git", "worktree", "add", str(wt), "feat"]
+
+    repo.git("worktree", "prune")
+    repo.worktree("feat", str(wt))
+    main(["remove", "feat", "-y"])
+    assert not wt.exists()
+    assert sentinel.read_text() == "unrelated"
 
 
 class TestRebuildMidRebase:

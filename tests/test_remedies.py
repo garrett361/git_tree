@@ -247,3 +247,30 @@ def test_invalid_branch_with_spaces_omits_remedy(repo: RepoHelper, capsys) -> No
     err = _run_json_error(["rebase", "main", "two words"], capsys)
     assert "two words" in err["message"]
     assert "remedy" not in err
+
+
+@pytest.mark.parametrize("extra", [[], ["--no-auto-rerere"]])
+def test_whitespace_only_conflict_yields_and_executes_resume_remedy(
+    repo: RepoHelper, capsys, extra: list[str]
+) -> None:
+    name = "   "
+    repo.commit(name, "base", "base")
+    repo.branch("b", parent="main")
+    wt = repo.worktree("b")
+    (wt / name).write_text("from child")
+    repo.git("add", name, cwd=wt)
+    repo.git("commit", "-m", "child edit", cwd=wt)
+    repo.commit(name, "from main", "main edit")
+
+    err = _run_json_error(["propagate", "main", *extra, "-y"], capsys, 3)
+    assert err["conflicted_files"] == [name]
+    assert err["remedy"] == ["git", "tree", "propagate", "main", *extra]
+    assert _has_active_rebase(wt)
+
+    (wt / name).write_text("resolved")
+    repo.git("add", name, cwd=wt)
+    _run_remedy(err["remedy"])
+
+    assert not _has_active_rebase(wt)
+    assert repo.git("show", f"b:{name}") == "resolved"
+    assert repo.git("config", "branch.b.tree-fork-commit") == repo.head

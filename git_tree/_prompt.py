@@ -63,10 +63,10 @@ def fzf_select(items: list[str], *, prompt: str = "> ", header: str | None = Non
         cmd.extend(["--header", header])
     try:
         result = subprocess.run(
-            cmd, input="\n".join(items), capture_output=True, text=True, check=True
+            cmd, input="\n".join(items).encode(), capture_output=True, check=True
         )
-        return result.stdout.strip().splitlines()
-    except (subprocess.CalledProcessError, FileNotFoundError):
+        return result.stdout.decode().removesuffix("\n").split("\n") if result.stdout else []
+    except (subprocess.CalledProcessError, FileNotFoundError, UnicodeError):
         return _fallback_select(items)
 
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -396,7 +398,7 @@ class TestRemoveUntrackedConfig:
 
 
 @pytest.mark.parametrize("pointer", [b"garbage\n", b"gitdir: /bad-\xff\n"])
-def test_broken_descendant_preview(repo, capsys, pointer):
+def test_broken_descendant_preview(repo, pointer):
     repo.branch("A", parent="main")
     repo.branch("B", parent="A")
     parent = repo.worktree("A")
@@ -405,20 +407,20 @@ def test_broken_descendant_preview(repo, capsys, pointer):
     (child / "notes").write_text("unsaved")
     refs = repo.git("show-ref")
 
-    with pytest.raises(SystemExit) as exc:
-        main(["remove", "A", "-y"])
-
-    assert exc.value.code == 4
-    assert "Cannot verify git status" in capsys.readouterr().err
+    cmd = [sys.executable, "-m", "git_tree", "remove", "A", "-y"]
+    refusal = subprocess.run(cmd, capture_output=True)
+    assert refusal.returncode == 4
+    assert b"Cannot verify git status" in refusal.stderr
+    if pointer.startswith(b"gitdir: "):
+        assert pointer.removeprefix(b"gitdir: ").rstrip(b"\n") in refusal.stderr
     assert (child / "notes").read_text() == "unsaved"
     assert parent.exists()
     assert discover().parent_of == {"A": "main", "B": "A"}
 
-    main(["remove", "A", "--force", "-y"])
-
-    preview = capsys.readouterr().err.split("+ git worktree remove")[0]
-    assert "Warning: --force" in preview and str(child) in preview
-    assert "Cannot verify git status" in preview
+    forced = subprocess.run([*cmd, "--force"], capture_output=True, check=True)
+    preview = forced.stderr.split(b"+ git worktree remove")[0]
+    assert b"Warning: --force" in preview and os.fsencode(child) in preview
+    assert b"Cannot verify git status" in preview
     assert not parent.exists() and not child.exists()
     assert not discover().parent_of
     assert repo.git("show-ref") == refs

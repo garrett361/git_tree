@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import shlex
 import subprocess
@@ -220,6 +221,10 @@ def _build_parser(*, json_command: str | None = None) -> argparse.ArgumentParser
 
 
 def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
+    if argv is None:
+        for stream in (sys.stdout, sys.stderr):
+            if isinstance(stream, io.TextIOWrapper):
+                stream.reconfigure(encoding=sys.getfilesystemencoding(), errors="surrogateescape")
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     json_command = _infer_command(raw_argv) if "--json" in raw_argv else None
     parser = _build_parser(json_command=json_command)

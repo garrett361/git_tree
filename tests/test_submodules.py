@@ -739,6 +739,19 @@ class TestSubmodulePaths:
         result = _submodule_paths(tmp_path)
         assert result == ["exists"]
 
+    def test_undecodable_path_and_gitdir(self, tmp_path) -> None:
+        name = os.fsdecode(b"sub\xff")
+        (tmp_path / ".gitmodules").write_bytes(b'[submodule "sub"]\n    path = sub\xff\n')
+        sub = tmp_path / name
+        sub.mkdir()
+        (sub / ".git").write_bytes(b"gitdir: ../modules/sub\xff\n")
+        target = tmp_path / "modules" / name
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("ref: refs/heads/main\n")
+
+        assert _submodule_paths(tmp_path) == [name]
+        assert _check_submodule_health(tmp_path, name)
+
     def test_handles_percent_in_paths(self, tmp_path) -> None:
         """Regression: configparser with interpolation would crash on % chars."""
         (tmp_path / ".gitmodules").write_text(

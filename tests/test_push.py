@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -41,6 +42,20 @@ class TestPush:
         assert "tree-branch" in exc.value.message
         after = repo.git("ls-remote", str(repo.origin), "refs/heads/main").split()[0]
         assert after == before  # origin/main untouched
+
+    def test_push_preserves_undecodable_remote_path(self, repo: RepoHelper, tmp_path) -> None:
+        remote = tmp_path / os.fsdecode(b"remote\xff")
+        sibling = tmp_path / "remote\ufffd"
+        for path in (remote, sibling):
+            repo.git("init", "--bare", "-q", str(path))
+        repo.git("config", "branch.main.remote", str(remote))
+        repo.branch("b", parent="main")
+        repo.worktree("b")
+
+        cmd_push(_ns(branch="b", yes=True))
+
+        assert repo.git("rev-parse", "refs/heads/b", cwd=remote) == repo.head
+        assert not repo.git("for-each-ref", cwd=sibling)
 
     def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.branch("b", parent="main")

@@ -294,10 +294,28 @@ class TestSplitChild:
         assert "branch refs/heads/later" in repo.git("worktree", "list", "--porcelain")
         assert (tmp_path / "wt-later").exists()
 
+    def test_child_checks_dirty_worktree_with_trailing_space(
+        self, repo: RepoHelper, monkeypatch
+    ) -> None:
+        first, _, tip = self._feature(repo)
+        repo.checkout("main")
+        repo.branch("sibling")
+        repo.worktree("sibling", "split")
+        wt = repo.worktree("feature", "split ")
+        monkeypatch.chdir(wt)
+        (wt / "f2.txt").write_text("dirty edit")
+
+        with pytest.raises(TreeError, match="uncommitted changes"):
+            cmd_split(_ns(child=True, after=first, name="later", no_worktree=True))
+
+        assert (wt / "f2.txt").read_text() == "dirty edit"
+        assert repo.git("rev-parse", "feature") == tip
+        assert not repo.git("branch", "--list", "later")
+
     def test_failed_reset_quotes_both_undo_commands(self, repo: RepoHelper, monkeypatch) -> None:
         first, _, tip = self._feature(repo)
         repo.checkout("main")
-        wt = repo.worktree("feature", "work café")
+        wt = repo.worktree("feature", "work café ")
         monkeypatch.chdir(wt)
         lock = repo.git("rev-parse", "--git-path", "index.lock", cwd=wt)
         (wt / lock).touch()

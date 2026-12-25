@@ -23,7 +23,7 @@ from git_tree._git import (
     git,
     git_echo,
     git_echo_ok,
-    git_lines,
+    git_nul,
     git_ok,
 )
 
@@ -177,7 +177,7 @@ def _drive_conflicted_rebase(
         git_echo(*rr, "rerere", cwd=cwd)
 
         remaining = git(*rr, "rerere", "remaining", cwd=cwd, check=False)
-        if remaining.strip():
+        if remaining:
             _conflict_exit(child, parent, cwd, stash, resume_cmd)
 
         # git_echo swallows failures (check=False); a failed staging would otherwise loop
@@ -201,7 +201,7 @@ def _refuse_unfinished_replay(
     branch: str, cwd: Path, stash: str | None, resume_cmd: list[str]
 ) -> NoReturn:
     """The rebase stopped with no conflict but with changes present, so it cannot be skipped."""
-    files = git_lines("diff", "--name-only", cwd=cwd)
+    files = git_nul("diff", "--name-only", "-z", cwd=cwd)
     lines = [
         f"Rebase of '{branch}' in {cwd} stopped with unstaged changes that are not a conflict:",
         *(f"  {f}" for f in files),
@@ -217,7 +217,7 @@ def _refuse_unfinished_replay(
 def _conflict_exit(
     child: str, parent: str, cwd: Path, stash: str | None, resume_cmd: list[str]
 ) -> NoReturn:
-    files = git_lines("diff", "--name-only", "--diff-filter=U", cwd=cwd)
+    files = git_nul("diff", "--name-only", "-z", "--diff-filter=U", cwd=cwd)
     lines = [f"Conflict while rebasing '{child}' onto '{parent}'."]
     if files:
         lines.append("Conflicted files:")

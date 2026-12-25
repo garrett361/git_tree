@@ -127,6 +127,14 @@ class TestStatusSummary:
 
 
 class TestWorktreeStatus:
+    def test_rename_counts_once_with_line_separator_in_destination(self, repo: RepoHelper) -> None:
+        repo.git("config", "core.quotePath", "false")
+        repo.git("mv", "init.txt", "new\u2028?? name")
+
+        status = _worktree_status(repo.work)
+
+        assert (status.staged, status.modified, status.untracked) == (1, 0, 0)
+
     def test_tallies_staged_modified_untracked(self, repo: RepoHelper, tmp_path) -> None:
         repo.branch("feat", parent="main")
         wt = repo.worktree("feat", str(tmp_path / "wt-feat"))

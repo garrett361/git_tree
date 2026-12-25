@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -23,6 +24,20 @@ class TestAttach:
         cmd_attach(_ns(parent="main"))
         graph = discover()
         assert graph.parent_of["feature"] == "main"
+
+    def test_attach_preserves_undecodable_branch_and_config_key(self, repo: RepoHelper) -> None:
+        branch = os.fsdecode(b"topic\xff")
+        sibling = "topic\ufffd"
+        repo.branch(branch)
+        repo.branch(sibling)
+        repo.git("checkout", "-q", branch)
+
+        cmd_attach(_ns(parent="main"))
+
+        assert repo.git("config", f"branch.{branch}.tree-parent-branch") == "main"
+        assert repo.git("config", f"branch.{branch}.tree-fork-commit") == repo.head
+        assert not repo.git("config", f"branch.{sibling}.tree-parent-branch", check=False)
+        assert discover().parent_of == {branch: "main"}
 
     def test_overwrites_existing_parent(self, repo: RepoHelper) -> None:
         repo.git("branch", "feature")

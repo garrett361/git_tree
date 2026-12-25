@@ -23,8 +23,8 @@ from git_tree._git import (
     _pending_sequencer_op,
     _submodule_paths,
     _worktree_status,
-    git,
     git_lines,
+    git_nul,
 )
 from git_tree._graph import _stale_fork_boundary
 
@@ -79,10 +79,7 @@ def inspect_worktree_hazards(wt: Path) -> WorktreeHazards:
 
     status = None
     try:
-        entries = git("ls-files", "--stage", "-v", "-z", cwd=wt)
-        for entry in entries.split("\0"):
-            if not entry:
-                continue
+        for entry in git_nul("ls-files", "--stage", "-v", "-z", cwd=wt):
             meta, _, path = entry.partition("\t")
             tag, mode, *_ = meta.split()
             skipped_on_disk = tag == "S" and ((wt / path).exists() or (wt / path).is_symlink())

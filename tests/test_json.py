@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -84,6 +87,33 @@ class TestErrorEnvelope:
         assert err["kind"] == "confirmation_required"
         assert "remedy" not in err  # the agent already knows its own command
         assert err["message"] == "Confirmation required. Pass -y/--yes."
+
+    @pytest.mark.parametrize("suffix", [b"\rname", b"\xff"])
+    def test_conflict_and_unfinished_replay_preserve_paths(
+        self, repo: RepoHelper, suffix: bytes
+    ) -> None:
+        conflict = os.fsdecode(b"conflict" + suffix)
+        extra = os.fsdecode(b"extra" + suffix)
+        repo.commit(conflict, "base", "base")
+        repo.commit(extra, "extra", "extra")
+        repo.branch("b", parent="main")
+        wt = repo.worktree("b")
+        (wt / conflict).write_text("child")
+        repo.git("add", conflict, cwd=wt)
+        repo.git("commit", "-qm", "child edit", cwd=wt)
+        repo.commit(conflict, "main", "main edit")
+
+        cmd = [sys.executable, "-m", "git_tree", "propagate", "main", "--json"]
+        stop = subprocess.run([*cmd, "-y"], capture_output=True)
+        assert stop.returncode == 3
+        assert json.loads(stop.stdout)["error"]["conflicted_files"] == [conflict]
+
+        (wt / conflict).write_text("main")
+        repo.git("add", conflict, cwd=wt)
+        (wt / extra).write_text("unstaged")
+        resume = subprocess.run(cmd, capture_output=True)
+        assert resume.returncode == 4
+        assert f"  {extra}\n" in json.loads(resume.stdout)["error"]["message"]
 
     def test_conflict_envelope(self, repo: RepoHelper, capsys, tmp_path) -> None:
         repo.commit("shared.txt", "base", "base")

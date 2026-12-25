@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shlex
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
@@ -24,6 +23,7 @@ from git_tree._git import (
     git_echo_ok,
     git_lines,
     git_ok,
+    git_path,
     local_branch_exists,
 )
 from git_tree._guards import _require_common_history, _require_initialized_submodules
@@ -103,7 +103,7 @@ def _split_child(
     # Before anything, including the name prompt: a submodule that the split commit records but
     # this worktree cannot open makes the rewind below fail partway. This also has to precede the
     # `git status` read, which itself dies on a corrupted submodule.
-    top = Path(git("rev-parse", "--show-toplevel"))
+    top = git_path("--show-toplevel")
     _require_initialized_submodules(top, commit_hash, branch)
 
     new_name = args.name

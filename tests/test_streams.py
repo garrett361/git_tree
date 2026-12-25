@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import json
+import locale
+import os
 import shlex
+import shutil
+import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from git_tree._git import git_echo
-from git_tree._prompt import _fallback_select, confirm
+from git_tree._prompt import _fallback_select, confirm, fzf_select
 from git_tree.cli import main
 
 if TYPE_CHECKING:
@@ -187,7 +191,57 @@ class TestGitEchoAndColor:
         assert "\033" not in captured.err
 
 
+@pytest.mark.parametrize("extra", [[], ["--all"]])
+def test_tree_preserves_stdout_bytes_in_utf8_locale(
+    repo: RepoHelper, tmp_path: Path, monkeypatch, extra: list[str]
+) -> None:
+    previous = locale.setlocale(locale.LC_CTYPE)
+    try:
+        locale.setlocale(locale.LC_CTYPE, "en_US.UTF-8")
+    except locale.Error:
+        pytest.skip("en_US.UTF-8 locale is not installed")
+    finally:
+        locale.setlocale(locale.LC_CTYPE, previous)
+
+    branch = os.fsdecode(b"topic\xff")
+    wt = tmp_path / os.fsdecode(b"worktree\xff")
+    repo.branch(branch, parent="main")
+    repo.git("worktree", "add", "-q", str(wt), branch)
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
+    monkeypatch.setenv("PYTHONUTF8", "0")
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+
+    proc = subprocess.run(["git", "tree", *extra], capture_output=True)
+
+    assert proc.returncode == 0, proc.stderr
+    assert b"topic\xff" in proc.stdout
+    assert b"worktree\xff" in proc.stdout
+
+
+def test_deleted_worktree_recovery_preserves_stderr_bytes(repo: RepoHelper, tmp_path: Path) -> None:
+    repo.branch("feat", parent="main")
+    wt = tmp_path / os.fsdecode(b"deleted\xff")
+    repo.git("worktree", "add", "-q", str(wt), "feat")
+    shutil.rmtree(wt)
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "git_tree", "rebuild", "feat", "--json"], capture_output=True
+    )
+
+    assert proc.returncode == 4
+    command = shlex.join(["git", "worktree", "add", str(wt), "feat"])
+    assert os.fsencode(command) in proc.stderr
+    assert command in json.loads(proc.stdout)["error"]["message"]
+
+
 class TestPromptsOnStderr:
+    def test_picker_preserves_undecodable_branch(self, monkeypatch) -> None:
+        branch = os.fsdecode(b"topic\xff")
+        monkeypatch.setenv("FZF_DEFAULT_OPTS", "--filter=topic")
+        monkeypatch.setattr("builtins.input", lambda _: "1")
+
+        assert fzf_select([branch]) == [branch]
+
     def test_confirm_and_fallback_select_write_prompts_to_stderr(self, monkeypatch, capsys) -> None:
         monkeypatch.setattr("builtins.input", lambda prompt: "y" if prompt == "" else "bad")
         assert confirm("Proceed?") is True
