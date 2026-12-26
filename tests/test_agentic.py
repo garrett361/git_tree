@@ -604,11 +604,37 @@ class TestHelpCompleteness:
             "conflicted_files",
             "remedy",
             "branches",
+            "full forest",
             "ignore unknown fields",
             "--no-input",
         ):
             assert required in out
         assert "AGENTS.md" not in out
+
+    def test_epilog_json_section_names_every_json_command(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main(["-h"])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out
+
+        match = re.search(r"(?ms)^  Success:.*?\n(.*?)\n  Error:", out)
+        assert match is not None
+        named = [
+            name.strip()
+            for group in re.findall(
+                r"^    ([a-z][a-z0-9-]*(?:,\s*[a-z][a-z0-9-]*)*):", match.group(1), re.M
+            )
+            for name in group.split(",")
+        ]
+        assert named
+        assert len(named) == len(set(named))
+
+        json_subcommands = {
+            name
+            for name, subparser in _subparsers().items()
+            if any("--json" in action.option_strings for action in subparser._actions)
+        }
+        assert set(named) == {"tree"} | json_subcommands
 
     def test_subcommand_help_accuracy(self) -> None:
         subs = _subparsers()
