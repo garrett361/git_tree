@@ -37,6 +37,9 @@ def _is_conflict(xy: str) -> bool:
     return "U" in xy or xy in ("DD", "AA")
 
 
+_STAGED_PORCELAIN_CODES = "MADRCT"
+
+
 @dataclass(frozen=True)
 class WorktreeStatus:
     """Tallied `git status --porcelain` XY codes for a worktree."""
@@ -45,7 +48,7 @@ class WorktreeStatus:
     modified: int
     untracked: int
     conflicted: int
-    dirty: bool  # any porcelain output at all
+    dirty: bool
 
 
 def _worktree_status(
@@ -56,15 +59,7 @@ def _worktree_status(
     fail_on_warning: bool = False,
     optional_locks: bool = True,
 ) -> WorktreeStatus:
-    """Run `git status --porcelain` once and tally its XY codes.
-
-    `ignore_submodules` (e.g. "none") is passed to git as `--ignore-submodules=<val>`,
-    overriding the repo's `diff.ignoreSubmodules` / `submodule.<name>.ignore` config for this
-    one check so a caller that must not miss dirty submodules can force them to be reported.
-    `untracked_files` does the same for `status.showUntrackedFiles`. Both default to off: display
-    and `--json` should report what the user's own config says, while a caller deciding whether
-    deleting a worktree would destroy work must not inherit a setting that hides files.
-    """
+    """Run `git status --porcelain -z` once and tally its XY status codes."""
     extra = [f"--ignore-submodules={ignore_submodules}"] if ignore_submodules is not None else []
     if untracked_files is not None:
         extra.append(f"--untracked-files={untracked_files}")
@@ -82,7 +77,7 @@ def _worktree_status(
             next(records)
         if _is_conflict(xy):
             conflicted += 1
-        elif x in "MADRCT":  # include T (type-change), e.g. file <-> symlink
+        elif x in _STAGED_PORCELAIN_CODES:
             staged += 1
         if y == "?":
             untracked += 1
@@ -110,15 +105,12 @@ def _read_rebase_state(git_dir_path: Path, name: str) -> str | None:
 
 
 def _active_rebase_onto(cwd: Path) -> str | None:
-    """The commit the in-progress rebase in `cwd` is replaying onto (git's `onto` state file); None
-    if no active rebase. Used to tell git-tree's own cascade rebase (onto == a branch's tree-parent)
-    from an unrelated hand-started one, and to record the fork at the base actually replayed."""
+    """Return the `onto` commit of an active rebase in `cwd`, or None."""
     return _rebase_state_file(cwd, "onto")
 
 
 def _active_rebase_branch(cwd: Path) -> str | None:
-    """The branch being rebased by the in-progress rebase in `cwd` (git's `head-name` state file);
-    None if absent or not a `refs/heads/` ref."""
+    """Return the local branch name from an active rebase's `head-name`, or None."""
     ref = _rebase_state_file(cwd, "head-name")
     if ref and ref.startswith("refs/heads/"):
         return ref.removeprefix("refs/heads/")
@@ -126,12 +118,7 @@ def _active_rebase_branch(cwd: Path) -> str | None:
 
 
 def _has_active_rebase_safe(cwd: Path) -> bool:
-    """`_has_active_rebase`, but "cannot tell" answers no.
-
-    It resolves the gitdir via `git rev-parse`, which exits non-zero when the worktree's `.git`
-    pointer is broken or the directory is gone. Those are exactly the worktrees `rebuild` exists
-    to repair, so a gate built on this must not turn them into a hard error.
-    """
+    """Return whether `cwd` has an active rebase, treating unreadable worktrees as False."""
     try:
         return _has_active_rebase(cwd)
     except (subprocess.CalledProcessError, OSError, UnicodeError):
@@ -144,11 +131,10 @@ class SequencerOp(StrEnum):
     MERGE = "merge"
     CHERRY_PICK = "cherry-pick"
     REVERT = "revert"
-    CHERRY_PICK_OR_REVERT = "cherry-pick or revert"  # `sequencer/` does not say which
+    CHERRY_PICK_OR_REVERT = "cherry-pick or revert"
 
 
-# Keys are git's own state file names, so they stay plain strings: data, not tags.
-_SEQUENCER_STATES = {
+_GIT_SEQUENCER_STATE_FILES = {
     "MERGE_HEAD": SequencerOp.MERGE,
     "CHERRY_PICK_HEAD": SequencerOp.CHERRY_PICK,
     "REVERT_HEAD": SequencerOp.REVERT,
@@ -157,34 +143,16 @@ _SEQUENCER_STATES = {
 
 
 def _pending_sequencer_op(cwd: Path) -> SequencerOp | None:
-    """The merge, cherry-pick, or revert left in progress in `cwd`, by name, else None.
-
-    Nothing else notices these. Once the user stages their resolutions `git status` reports
-    ordinary staged changes rather than `UU`, and `_rebase_branch`'s unconditional `git stash
-    push` then clears the state outright, leaving an operation that cannot be continued.
-    `sequencer/` catches a multi-commit cherry-pick, which has no `CHERRY_PICK_HEAD` between
-    picks. Paths come from `--git-path` because they live in the per-worktree gitdir.
-    """
-    for name, label in _SEQUENCER_STATES.items():
-        rel = git("rev-parse", "--git-path", name, cwd=cwd, check=False)
+    """Return the merge, cherry-pick, or revert left in progress in `cwd`, or None."""
+    for state_file, op in _GIT_SEQUENCER_STATE_FILES.items():
+        rel = git("rev-parse", "--git-path", state_file, cwd=cwd, check=False)
         if rel and (cwd / rel).exists():
-            return label
+            return op
     return None
 
 
 def _is_interactive_rebase(cwd: Path) -> bool:
-    """Whether the in-progress rebase is one the user started with `git rebase -i`.
-
-    Not to be confused with git's `rebase-merge/interactive` marker file, which is useless here:
-    the merge backend writes it for every rebase, git-tree's own included, so keying on it would
-    refuse every cascade. Two things do tell them apart. `amend` exists only while stopped at an
-    `edit` or `reword`. And git-tree's todo is machine-generated, so every verb in it is `pick`;
-    any other verb was typed by a person.
-
-    Known blind spot: a `git rebase -i` whose todo the user left as all `pick`s (reordered or
-    trimmed only) is indistinguishable from git-tree's own. Driving that one forward carries out
-    the user's own instructions, so it fails in the harmless direction.
-    """
+    """Return True if the active rebase shows interactive state (`amend` or non-`pick` verbs)."""
     if _rebase_state_file(cwd, "amend") is not None:
         return True
     for name in ("done", "git-rebase-todo"):
@@ -205,18 +173,13 @@ class ForeignRebase(StrEnum):
 
 
 def _foreign_rebase_reason(cwd: Path, parent: str | None) -> ForeignRebase | None:
-    """Why the rebase in progress at `cwd` is not git-tree's to drive, or None when it is.
-
-    A cascade rebase aims at the branch's tree-parent, or at an earlier commit if the parent has
-    moved since. Anything else belongs to the user.
-    """
+    """Return why an active rebase in `cwd` does not belong to git-tree, or None."""
     if parent is None:
         return ForeignRebase.NO_TREE_PARENT
     if _is_interactive_rebase(cwd):
         return ForeignRebase.INTERACTIVE
     actual_onto = _active_rebase_onto(cwd)
     if not actual_onto:
-        # `git am` records no base, so ownership is unknowable and git-tree keeps its hands off.
         return ForeignRebase.UNREADABLE_BASE
     if not git_ok("merge-base", "--is-ancestor", actual_onto, _branch_ref(parent)):
         return ForeignRebase.UNRELATED_BASE
@@ -254,13 +217,7 @@ def _has_unmerged(cwd: Path) -> bool:
 
 
 def _stash_push_if_created(cwd: Path) -> str | None:
-    """Stash tracked changes; return the new stash commit, or None if nothing was stashed.
-
-    Detect via `refs/stash` advancing rather than parsing git's stdout, which is
-    locale-dependent ("Saved working directory ..." is only English). The SHA is what callers
-    quote back to the user: `refs/stash` is shared by every worktree in the repo, so by the time
-    anyone reads the advice, `stash@{0}` may be a different worktree's entry.
-    """
+    """Stash tracked changes in `cwd` and return the new stash commit SHA, or None."""
     before = git("rev-parse", "--verify", "--quiet", "refs/stash", cwd=cwd, check=False)
     git_echo("stash", "push", cwd=cwd)
     after = git("rev-parse", "--verify", "--quiet", "refs/stash", cwd=cwd, check=False)
@@ -268,21 +225,14 @@ def _stash_push_if_created(cwd: Path) -> str | None:
 
 
 def _gitlink_paths(commit: str, *, cwd: Path | str | None = None) -> list[str]:
-    """Submodule paths recorded as gitlinks in `commit`'s tree.
-
-    Read from the commit rather than from the worktree's `.gitmodules`, because what a
-    `reset --hard` to it recurses into is what the *target* records: a submodule the target
-    adds is absent from the current worktree entirely, and one the target drops needs no
-    recursion at all (git removes the directory and exits 0). An unchanged gitlink still
-    counts, so this is the whole set, not just the ones the reset would change.
-    """
+    """Return all gitlink (submodule) paths recorded in `commit`'s tree."""
     paths = []
     for entry in git_nul("ls-tree", "-r", "-z", "--full-tree", commit, cwd=cwd):
-        # `<mode> SP <type> SP <object> TAB <path>`; -z leaves the path unquoted, and splitting
-        # on the tab keeps paths containing spaces intact.
-        meta, _, path = entry.partition("\t")
-        if path and meta.split()[1] == "commit":
-            paths.append(path)
+        header, _, path = entry.partition("\t")
+        if path:
+            _mode, obj_type, _sha = header.split()
+            if obj_type == "commit":
+                paths.append(path)
     return paths
 
 
@@ -297,9 +247,6 @@ def _submodule_paths(worktree: Path) -> list[str]:
     except FileNotFoundError:
         return []
     except (configparser.Error, OSError) as err:
-        # git accepts things configparser rejects, a repeated `[submodule "x"]` section among
-        # them, and this escaping uncaught would mean a traceback and no JSON envelope. Callers
-        # that use this to decide whether deleting is safe must treat it as "cannot prove clean".
         raise TreeError(f"Could not parse {gitmodules}: {err}", code=4) from err
     paths = []
     for sec in cfg.sections():
@@ -311,42 +258,35 @@ def _submodule_paths(worktree: Path) -> list[str]:
 
 
 def _check_submodule_health(worktree: Path, submodule_path: str) -> bool:
-    """True if a submodule's .git resolves to a valid git dir (has HEAD).
-
-    Parses the .git file directly rather than shelling out, since the submodule
-    may be in a corrupted state where git commands fail.
-    """
+    """Return True if a submodule's `.git` is absent or resolves to a gitdir with `HEAD`."""
     dot_git = worktree / submodule_path / ".git"
     if not dot_git.exists():
-        return True  # Uninitialized — benign, not corrupted
+        return True
     if dot_git.is_dir():
         return (dot_git / "HEAD").exists()
     if not dot_git.is_file():
         return False
-    # It's a file containing a gitdir: pointer
     try:
-        content = os.fsdecode(dot_git.read_bytes().rstrip(b"\r\n"))
+        gitdir_pointer = os.fsdecode(dot_git.read_bytes().rstrip(b"\r\n"))
     except OSError:
         return False
-    if not content.startswith("gitdir: "):
+    if not gitdir_pointer.startswith("gitdir: "):
         return False
-    target = Path(content.removeprefix("gitdir: "))
+    target = Path(gitdir_pointer.removeprefix("gitdir: "))
     if not target.is_absolute():
         target = (dot_git.parent / target).resolve()
     return target.is_dir() and (target / "HEAD").exists()
 
 
 def _init_submodules(worktree: Path) -> bool:
-    """Run `git submodule update --init --recursive` if .gitmodules exists. Returns True on
-    success (or when there are no submodules), False if the init failed."""
+    """Initialize submodules recursively if `.gitmodules` exists, returning True on success."""
     if not (worktree / ".gitmodules").exists():
         return True
     return git_echo_ok("submodule", "update", "--init", "--recursive", cwd=worktree)
 
 
 def _init_submodules_or_warn(path: str) -> None:
-    """Init submodules after creating a worktree; warn (don't fail) if it didn't complete — the
-    branch/worktree itself was created, so this is a follow-up the user can finish by hand."""
+    """Initialize submodules after worktree creation, warning instead of failing on error."""
     if not _init_submodules(Path(path)):
         cmd = shlex.join(["git", "-C", path, "submodule", "update", "--init", "--recursive"])
         print(
