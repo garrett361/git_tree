@@ -9,7 +9,12 @@ from typing import TYPE_CHECKING
 from git_tree._errors import TreeError
 from git_tree._registry import subcommand
 from git_tree._render import _render_manpage, _set_completer
-from git_tree._skills import _bundled_skills, _is_git_tree_skill, _skill_dirs
+from git_tree._skills import (
+    _bundled_skills,
+    _is_git_tree_skill,
+    _retired_skill_entries,
+    _skill_dirs,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -25,7 +30,7 @@ def _place_skill(source: Path, dest: Path) -> str:
 
 
 def _install_skills(dir_arg: str | None) -> None:
-    """Symlink bundled skills into the destination directories, refusing foreign entries."""
+    """Symlink bundled skills into destinations and retire git-tree's own old links."""
     skills = _bundled_skills()
     dirs = _skill_dirs(dir_arg)
 
@@ -59,10 +64,25 @@ def _install_skills(dir_arg: str | None) -> None:
                 code=1,
             ) from err
 
+    bundled = frozenset(skill.name for skill in skills)
+    for d in dirs:
+        owned, foreign = _retired_skill_entries(d, bundled)
+        kept = list(foreign)
+        for dest in owned:
+            if _is_git_tree_skill(dest, dest.name):
+                dest.unlink()
+                print(f"Removed retired skill {dest.name} at {dest}", file=sys.stderr)
+            elif dest.is_symlink() or dest.exists():
+                kept.append(dest)
+        for dest in kept:
+            print(f"Kept {dest.name} at {dest} (not installed by git-tree)", file=sys.stderr)
+
 
 def _install_manpage(parser: argparse.ArgumentParser, dir_arg: str | None) -> None:
     """Write the rendered roff man page to `git-tree.1` in the destination directory."""
-    man_dir = Path(dir_arg).expanduser() if dir_arg else Path.home() / ".local/share/man/man1"
+    man_dir = (
+        Path.home() / ".local/share/man/man1" if dir_arg is None else Path(dir_arg).expanduser()
+    )
     dest = man_dir / "git-tree.1"
     if dest.is_symlink():
         raise TreeError(
@@ -103,6 +123,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
 )
 def cmd_install(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Install bundled agent skills or the roff man page."""
+    if args.dir == "":
+        raise TreeError("Option --dir must not be empty.", code=2)
     try:
         if args.target == "skills":
             _install_skills(args.dir)
