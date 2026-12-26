@@ -177,6 +177,20 @@ def _find_cycles(graph: Graph) -> list[list[str]]:
     return cycles
 
 
+def _effective_parent_of(branch: str) -> str | None:
+    """Return `branch`'s live, non-cyclic tree-parent without reading worktrees."""
+    branch_config = _tree_config()
+    graph = Graph(
+        parent_of={
+            b: bc.parent
+            for b, bc in branch_config.items()
+            if bc.parent and bc.parent in branch_config
+        }
+    )
+    cyclic = {node for cycle in _find_cycles(graph) for node in cycle}
+    return None if branch in cyclic else graph.parent_of.get(branch)
+
+
 def discover() -> Graph:
     graph = Graph()
 

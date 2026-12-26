@@ -584,9 +584,14 @@ def _foreign_rebase_phrase(reason: ForeignRebase, parent: str | None) -> str:
             return f"its base is neither '{parent}' nor an ancestor of it"
 
 
-def _is_git_tree_rebase(cwd: Path, parent: str | None) -> bool:
-    """Whether the rebase in progress at `cwd` is git-tree's own, so it is safe to drive forward."""
-    return _foreign_rebase_reason(cwd, parent) is None
+def _foreign_rebase_abort_hint(cwd: Path) -> str:
+    """Return finish-or-abort guidance matching the active rebase or `git am` in `cwd`."""
+    git_dir = _git_dir(cwd)
+    if (git_dir / "rebase-merge").is_dir() or (git_dir / "rebase-apply" / "rebasing").exists():
+        return "finish or `git rebase --abort` it"
+    if (git_dir / "rebase-apply" / "applying").exists():
+        return "finish or `git am --abort` it"
+    return "finish or abort it with the git command that started it"
 
 
 def _has_unmerged(cwd: Path) -> bool:

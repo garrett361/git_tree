@@ -400,17 +400,6 @@ class TestPropagateBranchArg:
 
 
 class TestPropagateFromDetachedHead:
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Bare propagate should name the resume command when run inside a worktree "
-        "that just stopped on a conflict, where a rebase has left HEAD detached. current_branch() "
-        "refuses there with `Not on a branch (detached HEAD).` (exit 4) and says "
-        "nothing about resuming. cmd_rebase already handles this exact case, "
-        "recovering the branch with _active_rebase_branch() and naming `git tree continue "
-        "<stuck>`. Fix: do the same in cmd_propagate when args.branch is None and "
-        "current_branch() raises, guarded by git_ok('rev-parse', '--git-dir') so a non-repo cwd "
-        "still reports itself.",
-    )
     def test_bare_propagate_in_a_stuck_worktree_names_the_resume_command(
         self, repo: RepoHelper, monkeypatch, tmp_path
     ) -> None:

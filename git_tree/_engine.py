@@ -5,6 +5,7 @@ from __future__ import annotations
 import shlex
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 from git_tree._errors import ConflictError, ErrorKind, TreeError
@@ -12,25 +13,25 @@ from git_tree._git import (
     _active_rebase_branch,
     _active_rebase_onto,
     _branch_ref,
+    _foreign_rebase_abort_hint,
     _foreign_rebase_phrase,
     _foreign_rebase_reason,
     _get_fork_commit,
     _has_active_rebase,
     _has_unmerged,
-    _is_git_tree_rebase,
     _set_fork_commit,
     _stash_push_if_created,
     _worktree_status,
+    current_branch,
     git,
     git_echo,
     git_echo_ok,
     git_nul,
     git_ok,
 )
+from git_tree._graph import _effective_parent_of
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from git_tree._graph import BranchInfo, Graph
 
 # [empty-patch handling]
@@ -224,7 +225,11 @@ def _conflict_exit(
         lines.append("Conflicted files:")
         lines += [f"  {f}" for f in files]
     remedy = None
-    if files and _active_rebase_branch(cwd) == child and _is_git_tree_rebase(cwd, parent):
+    if (
+        files
+        and _active_rebase_branch(cwd) == child
+        and _foreign_rebase_reason(cwd, parent) is None
+    ):
         remedy = resume_cmd
         lines.append(f"Resolve the conflicts in {cwd} and `git add` them, then run:")
         lines.append(f"    {shlex.join(resume_cmd)}")
@@ -287,17 +292,12 @@ def _require_resumable_rebase(
     branch: str, parent: str | None, cwd: Path, resume_cmd: list[str]
 ) -> str:
     """Verify an active rebase in `cwd` is owned by git-tree and resolved, returning its onto."""
-    if parent is None:
-        raise TreeError(
-            f"Branch '{branch}' is mid-rebase but has no tree-parent; finish it with "
-            f"`git rebase --continue` in its worktree.",
-            code=4,
-        )
     if (reason := _foreign_rebase_reason(cwd, parent)) is not None:
+        abort_hint = _foreign_rebase_abort_hint(cwd)
         raise TreeError(
             f"Branch '{branch}' has a rebase in progress in {cwd}: "
             f"{_foreign_rebase_phrase(reason, parent)} (git-tree did not start it). "
-            f"Finish or `git rebase --abort` it there.",
+            f"{abort_hint[:1].upper()}{abort_hint[1:]} there.",
             code=4,
             branches=[branch],
         )
@@ -358,6 +358,52 @@ def _cascade_flags(*, no_descendants: bool, no_auto_rerere: bool) -> list[str]:
 
 def _continue_cmd(branch: str, flags: list[str]) -> list[str]:
     return ["git", "tree", "continue", branch, *flags]
+
+
+def _resolve_cascade_branch(name: str | None, flags: list[str]) -> str:
+    """Resolve an optional cascade branch argument, or report a detached mid-rebase worktree."""
+    if name is not None:
+        return name
+    try:
+        return current_branch()
+    except TreeError:
+        toplevel = git("rev-parse", "--show-toplevel", cwd=Path.cwd(), check=False)
+        if not toplevel:
+            raise
+        wt = Path(toplevel)
+        if not _has_active_rebase(wt):
+            raise
+        stuck = _active_rebase_branch(wt)
+        abort_hint = _foreign_rebase_abort_hint(wt)
+        if not stuck:
+            raise TreeError(
+                "This worktree is mid-rebase on a detached HEAD "
+                f"(git-tree did not start it). {abort_hint[:1].upper()}{abort_hint[1:]} there.",
+                code=4,
+            ) from None
+        parent = _effective_parent_of(stuck)
+        if (reason := _foreign_rebase_reason(wt, parent)) is not None:
+            raise TreeError(
+                f"This worktree is mid-rebase for '{stuck}': "
+                f"{_foreign_rebase_phrase(reason, parent)} (git-tree did not start it). "
+                f"{abort_hint[:1].upper()}{abort_hint[1:]} there.",
+                code=4,
+                branches=[stuck],
+            ) from None
+        hint = shlex.join(_continue_cmd(stuck, flags))
+        step = (
+            f"If git-tree started it, resolve the conflicts and `git add` them, "
+            f"then resume with: {hint}"
+            if _has_unmerged(wt)
+            else f"If git-tree started it, resume with: {hint}"
+        )
+        raise TreeError(
+            f"This worktree is mid-rebase for '{stuck}'. {step}\n"
+            "If you started it yourself, finish it with `git rebase --continue` or abort it "
+            "with `git rebase --abort`.",
+            code=4,
+            branches=[stuck],
+        ) from None
 
 
 def _propagate_descendants(

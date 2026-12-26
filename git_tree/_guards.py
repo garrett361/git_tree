@@ -14,17 +14,19 @@ from git_tree._git import (
     _branch_ref,
     _check_submodule_health,
     _config_bool,
+    _foreign_rebase_abort_hint,
+    _foreign_rebase_phrase,
+    _foreign_rebase_reason,
     _get_fork_commit,
     _gitlink_paths,
     _has_active_rebase,
     _has_active_rebase_safe,
     _has_unmerged,
-    _is_git_tree_rebase,
     _merge_base,
     _pending_sequencer_op,
     _submodule_paths,
     _worktree_status,
-    git_lines,
+    git,
     git_nul,
 )
 from git_tree._graph import _stale_fork_boundary
@@ -176,7 +178,7 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
     #   - conflicted, not mid-rebase       -> refuse (as before)
     # Plain dirty (no conflict, no rebase) still passes: `_rebase_branch` stashes it.
     unresolved: list[tuple[str, Path]] = []
-    foreign: list[tuple[str, Path]] = []
+    foreign: list[tuple[str, Path, str, str]] = []
     pending: list[tuple[str, Path, str]] = []
     for b in branches:
         info = graph.branches.get(b)
@@ -184,11 +186,13 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
             continue
         wt = info.worktree
         if _has_active_rebase(wt):
-            if not _is_git_tree_rebase(wt, graph.parent_of.get(b)):
-                foreign.append((b, wt))
+            parent = graph.parent_of.get(b)
+            if (reason := _foreign_rebase_reason(wt, parent)) is not None:
+                foreign.append(
+                    (b, wt, _foreign_rebase_phrase(reason, parent), _foreign_rebase_abort_hint(wt))
+                )
             elif _has_unmerged(wt):
                 unresolved.append((b, wt))
-            # else: a clean, git-tree-owned mid-rebase — allow (it will be finished).
         elif (op := _pending_sequencer_op(wt)) is not None:
             pending.append((b, wt, op))
         elif _worktree_status(wt).conflicted:
@@ -216,12 +220,16 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
     if foreign or unresolved:
         lines = ["These branches are not in a clean state:"]
         lines += [
-            f"  '{b}'  (a rebase not started by git-tree is in progress; resolve or "
-            f"`git rebase --abort` in: {wt})"
-            for b, wt in foreign
+            f"  '{b}'  (a rebase not started by git-tree is in progress: {phrase}; "
+            f"{abort_hint} in: {wt})"
+            for b, wt, phrase, abort_hint in foreign
         ]
         lines += [f"  '{b}'  (unresolved conflicts; resolve in: {wt})" for b, wt in unresolved]
-        raise TreeError("\n".join(lines), code=4, branches=[b for b, _ in foreign + unresolved])
+        raise TreeError(
+            "\n".join(lines),
+            code=4,
+            branches=[*[b for b, _, _, _ in foreign], *[b for b, _ in unresolved]],
+        )
 
 
 def _require_common_history(pairs: list[tuple[str, str]]) -> None:
@@ -286,8 +294,8 @@ def _require_fresh_forks(
             continue
         stale.append(b)
         fork = _get_fork_commit(b, parent, stored_fork)
-        replay_now = len(git_lines("rev-list", f"{fork}..{_branch_ref(b)}"))
-        replay_fixed = len(git_lines("rev-list", f"{boundary}..{_branch_ref(b)}"))
+        replay_now = int(git("rev-list", "--count", f"{fork}..{_branch_ref(b)}"))
+        replay_fixed = int(git("rev-list", "--count", f"{boundary}..{_branch_ref(b)}"))
         copies = replay_now - replay_fixed
         if rebase_onto and rebase_onto[0] == b:
             remedy = ["git", "tree", "rebase", rebase_onto[1], b, "--fork", boundary]

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shlex
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from git_tree._display import _subtree_lines
@@ -13,22 +12,22 @@ from git_tree._engine import (
     _continue_cmd,
     _propagate_descendants,
     _rebase_branch,
+    _resolve_cascade_branch,
     _restore_stash_cmd,
 )
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _active_rebase_branch,
     _branch_ref,
     _carry_remote_to_root,
+    _foreign_rebase_abort_hint,
+    _foreign_rebase_phrase,
+    _foreign_rebase_reason,
     _get_fork_commit,
     _get_tree_parent,
     _has_active_rebase,
-    _is_git_tree_rebase,
     _set_tree_parent,
     _would_cycle,
-    current_branch,
-    git_lines,
-    git_ok,
+    git,
     local_branch_exists,
 )
 from git_tree._graph import _resolve_fork_arg, discover, root_of, warn_graph_diagnostics
@@ -86,31 +85,9 @@ def arguments(p: argparse.ArgumentParser) -> None:
 )
 def cmd_rebase(args: argparse.Namespace) -> dict:
     scope = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
-    if args.branch is not None:
-        branch = args.branch
-        # Naming a branch that doesn't exist would otherwise surface as "no tree-parent-branch
-        # configured", which reads as a tree problem rather than the typo it is.
-        if not local_branch_exists(branch):
-            raise TreeError(f"No such branch: '{branch}'.", code=4)
-    else:
-        try:
-            branch = current_branch()
-        except TreeError:
-            # A detached HEAD here usually means a prior `git tree rebase` conflicted and left this
-            # worktree mid-rebase. Rebase is never the resume verb, so point at the command that
-            # is (naming the stuck branch). `git_ok` guards the non-repo case so we don't mask it.
-            cwd = Path.cwd()
-            if git_ok("rev-parse", "--git-dir", cwd=cwd) and _has_active_rebase(cwd):
-                stuck = _active_rebase_branch(cwd)
-                hint = "git tree continue <branch>"
-                if stuck:
-                    hint = shlex.join(_continue_cmd(stuck, scope))
-                raise TreeError(
-                    "This worktree is mid-rebase from an earlier `git tree rebase`. Resolve the "
-                    f"conflicts and `git add`, then resume with: {hint}",
-                    code=4,
-                ) from None
-            raise
+    branch = _resolve_cascade_branch(args.branch, scope)
+    if args.branch is not None and not local_branch_exists(branch):
+        raise TreeError(f"No such branch: '{branch}'.", code=4)
     target: str = args.target
     graph = discover()
     warn_graph_diagnostics(graph)
@@ -159,7 +136,7 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     if args.yes:
         flags.append("-y")
     retry = ["git", "tree", "rebase", target, branch, *flags]
-    commit_count = len(git_lines("rev-list", f"{fork_point}..{_branch_ref(branch)}"))
+    commit_count = int(git("rev-list", "--count", f"{fork_point}..{_branch_ref(branch)}"))
 
     descendants = graph.downstream_from(branch)
 
@@ -171,22 +148,27 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
             code=4,
         )
     # Naming a branch reaches a state the current-branch form cannot: a mid-rebase worktree has a
-    # detached HEAD, so `current_branch()` fails there and the hint above fires instead. Reached by
-    # name, the reparent below would commit and the rebase would then drive the in-progress rebase
-    # to completion, `--skip`ping past the very commits being replayed. `_require_clean_state` does
-    # not cover this: it admits a resolved git-tree mid-rebase as a resume point, by design.
+    # detached HEAD, so `current_branch()` fails there and `_resolve_cascade_branch` fires instead.
+    # Reached by name, the reparent below would commit and the rebase would then drive the
+    # in-progress rebase to completion, `--skip`ping past the very commits being replayed.
+    # `_require_clean_state` does not cover this: it admits a resolved git-tree mid-rebase as a
+    # resume point, by design.
     if _has_active_rebase(info.worktree):
-        # Same predicate the cascade uses, so the advice below cannot send the user to a
-        # `continue` that then refuses this very worktree as foreign.
-        ours = _is_git_tree_rebase(info.worktree, old_parent)
-        fix = (
-            f"Resolve the conflicts and `git add` them, then run: {shlex.join(resume_cmd)}"
-            if ours
-            else "Finish it or `git rebase --abort` first."
-        )
+        if (reason := _foreign_rebase_reason(info.worktree, old_parent)) is not None:
+            phrase = _foreign_rebase_phrase(reason, old_parent)
+            abort_hint = _foreign_rebase_abort_hint(info.worktree)
+            raise TreeError(
+                f"Branch '{branch}' is mid-rebase in {info.worktree}: "
+                f"{phrase} (git-tree did not start it). "
+                f"{abort_hint[:1].upper()}{abort_hint[1:]} first.",
+                code=4,
+                branches=[branch],
+            )
         raise TreeError(
-            f"Branch '{branch}' is mid-rebase in {info.worktree}. {fix}",
+            f"Branch '{branch}' is mid-rebase in {info.worktree}. "
+            f"Resolve the conflicts and `git add` them, then run: {shlex.join(resume_cmd)}",
             code=4,
+            branches=[branch],
         )
 
     # Rewriting `branch` invalidates any rebase in progress below it: its base is about to stop
@@ -197,11 +179,13 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     if stopped := _mid_rebase_branches(descendants, graph):
         lines = [f"Rebasing '{branch}' would invalidate a rebase already in progress below it:"]
         for d, wt in stopped:
-            fix = (
-                f"finish it with: {shlex.join(_continue_cmd(d, scope))}"
-                if _is_git_tree_rebase(wt, graph.parent_of.get(d))
-                else "not started by git-tree: finish it or `git rebase --abort` there"
-            )
+            parent = graph.parent_of.get(d)
+            if (reason := _foreign_rebase_reason(wt, parent)) is not None:
+                phrase = _foreign_rebase_phrase(reason, parent)
+                abort_hint = _foreign_rebase_abort_hint(wt)
+                fix = f"not started by git-tree ({phrase}): {abort_hint} there"
+            else:
+                fix = f"finish it with: {shlex.join(_continue_cmd(d, scope))}"
             lines.append(f"  '{d}'  (in: {wt}) {fix}")
         lines.append(f"\nThen re-run: {shlex.join(retry)}")
         raise TreeError("\n".join(lines), code=4, branches=[d for d, _ in stopped])

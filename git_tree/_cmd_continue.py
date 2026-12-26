@@ -12,10 +12,10 @@ from git_tree._engine import (
     _continue_cmd,
     _propagate_descendants,
     _require_resumable_rebase,
+    _resolve_cascade_branch,
     _resume_branch,
 )
 from git_tree._errors import TreeError
-from git_tree._git import current_branch
 from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _mid_rebase_branches, _require_healthy_submodules, _require_ready
 from git_tree._registry import subcommand
@@ -50,13 +50,13 @@ def arguments(p: argparse.ArgumentParser) -> None:
     arguments=arguments,
 )
 def cmd_continue(args: argparse.Namespace) -> dict:
-    branch = args.branch or current_branch()
+    flags = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
+    branch = _resolve_cascade_branch(args.branch, flags)
     graph = discover()
     warn_graph_diagnostics(graph)
 
     descendants = [] if args.no_descendants else graph.downstream_from(branch)
     stopped = dict(_mid_rebase_branches([branch, *descendants], graph))
-    flags = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
     if not stopped:
         scope = f"on '{branch}'" if args.no_descendants else f"in the subtree of '{branch}'"
         hint = ""
