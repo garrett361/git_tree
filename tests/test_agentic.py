@@ -623,6 +623,16 @@ class TestHelpCompleteness:
 
 class TestFlagScoping:
     _CONFIRMING = {"propagate", "rebase", "push", "remove", "rebuild", "detach", "split-child"}
+    _DRY_RUN = {
+        "propagate",
+        "continue",
+        "rebase",
+        "push",
+        "remove",
+        "detach",
+        "rebuild",
+        "split-child",
+    }
     _NON_JSON = {"log", "manpage", "completions"}
 
     @pytest.mark.parametrize("subcmd", sorted(_CONFIRMING))
@@ -655,10 +665,16 @@ class TestFlagScoping:
             if name in self._CONFIRMING:
                 assert "-y, --yes" in help_text
                 assert "confirm" in help_text
-                assert "--dry-run" in help_text
             else:
                 assert "-y, --yes" not in help_text
-                assert "--dry-run" not in help_text
+
+    def test_help_advertises_dry_run_only_on_expected_commands(self) -> None:
+        advertised = {
+            name
+            for name, subparser in _subparsers().items()
+            if "--dry-run" in subparser.format_help().lower()
+        }
+        assert advertised == self._DRY_RUN
 
     @pytest.mark.parametrize(
         "subcmd", ["propagate", "install", "skills", "log", "manpage", "completions"]
