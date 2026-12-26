@@ -45,6 +45,8 @@ Only after every child has moved: confirm the merged branch's `children` list is
 - **Remove worktree and unregister** (keeps the branch ref): plain removal deletes the entire worktree directory, including ignored files such as `.env`, so confirm with the user and save any needed ignored files first. Run `git tree remove <merged-branch> -y` from outside the worktree being deleted and while not checked out on that branch. Passing `--force` (`git tree remove <merged-branch> --force -y`) additionally discards uncommitted changes, populated uninitialized submodules, worktree locks, active rebases, and unverified submodule or status state; confirm before using it.
 - **Unregister only** (keeps both the worktree and the branch ref): run `git tree detach <merged-branch> -y`.
 
+Either way the branch ref remains, and a squash-merged branch is never an ancestor of the parent, so `git branch -d` refuses it. Once you have confirmed its changes are on the parent (for example, `git diff --quiet <merged-branch> <squash-commit>` right after the squash, before anything else lands), confirm with the user and delete it with `git branch -D <merged-branch>`.
+
 ## Ordering constraints
 
 - Dropping the merged branch before its children move: `detach` orphans them into a separate tree still based on the merged branch, and `remove` tears down the worktrees of the whole subtree, children included.
