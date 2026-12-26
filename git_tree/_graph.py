@@ -10,17 +10,16 @@ from pathlib import Path
 
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _active_rebase_branch,
     _branch_ref,
     _branch_remote,
     _get_fork_commit,
     _resolve_commit,
     _tree_config,
-    _worktree_entries,
     git,
     git_lines,
     git_ok,
 )
+from git_tree._worktree import _active_rebase_branch, _worktree_entries
 
 
 def _resolve_fork_arg(branch: str, commit: str) -> str:

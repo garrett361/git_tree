@@ -8,16 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
-from git_tree._git import (
-    _branch_ref,
-    _force_remove_worktree,
-    _has_active_rebase_safe,
-    _init_submodules,
-    _worktree_entries,
-    git_echo_ok,
-    git_ok,
-    inspect_removal_target,
-)
+from git_tree._git import _branch_ref, git_echo_ok, git_ok
 from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import (
     _refuse_main_worktree,
@@ -27,6 +18,13 @@ from git_tree._guards import (
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
+from git_tree._worktree import (
+    _force_remove_worktree,
+    _has_active_rebase_safe,
+    _init_submodules,
+    _worktree_entries,
+    inspect_removal_target,
+)
 
 if TYPE_CHECKING:
     import argparse

@@ -8,11 +8,9 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _pending_sequencer_op,
     _register_child,
     _set_tree_parent,
     _tree_config,
-    _worktree_status,
     current_branch,
     git,
     git_echo_ok,
@@ -31,6 +29,7 @@ from git_tree._split import (
     prompt_branch_name,
     worktree_choice,
 )
+from git_tree._worktree import _pending_sequencer_op, _worktree_status
 
 if TYPE_CHECKING:
     import argparse

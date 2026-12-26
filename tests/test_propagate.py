@@ -9,8 +9,8 @@ from git_tree._cmd_continue import cmd_continue
 from git_tree._cmd_propagate import cmd_propagate
 from git_tree._cmd_rebase import cmd_rebase
 from git_tree._errors import ConflictError, TreeError
-from git_tree._git import _has_active_rebase
 from git_tree._graph import discover
+from git_tree._worktree import _has_active_rebase
 
 from .conftest import RepoHelper, cli_args, stopped_rebase
 

@@ -13,9 +13,7 @@ from git_tree._git import (
     _branch_ref,
     _color,
     _get_fork_commit,
-    _has_active_rebase,
     _merge_base,
-    _worktree_status,
     git,
     git_ok,
 )
@@ -24,12 +22,13 @@ from git_tree._graph import (
     _stale_fork_boundary,
     roots,
 )
+from git_tree._worktree import _has_active_rebase, _worktree_status
 
 if TYPE_CHECKING:
     from typing import TextIO
 
-    from git_tree._git import WorktreeStatus
     from git_tree._graph import BranchInfo, Graph
+    from git_tree._worktree import WorktreeStatus
 
 BOX_PIPE = "│"
 BOX_TEE = "├──"

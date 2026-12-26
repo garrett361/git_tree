@@ -19,12 +19,8 @@ from git_tree._errors import TreeError
 from git_tree._git import (
     _branch_ref,
     _carry_remote_to_root,
-    _foreign_rebase_abort_hint,
-    _foreign_rebase_phrase,
-    _foreign_rebase_reason,
     _get_fork_commit,
     _get_tree_parent,
-    _has_active_rebase,
     _set_tree_parent,
     _would_cycle,
     git,
@@ -42,6 +38,12 @@ from git_tree._guards import (
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
+from git_tree._worktree import (
+    _foreign_rebase_abort_hint,
+    _foreign_rebase_phrase,
+    _foreign_rebase_reason,
+    _has_active_rebase,
+)
 
 if TYPE_CHECKING:
     import argparse

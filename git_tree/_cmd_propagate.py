@@ -14,12 +14,6 @@ from git_tree._engine import (
     _resolve_cascade_branch,
 )
 from git_tree._errors import ErrorKind, TreeError
-from git_tree._git import (
-    _foreign_rebase_abort_hint,
-    _foreign_rebase_phrase,
-    _foreign_rebase_reason,
-    _has_unmerged,
-)
 from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import (
     _mid_rebase_branches,
@@ -30,6 +24,12 @@ from git_tree._guards import (
 from git_tree._prompt import _proceed
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
+from git_tree._worktree import (
+    _foreign_rebase_abort_hint,
+    _foreign_rebase_phrase,
+    _foreign_rebase_reason,
+    _has_unmerged,
+)
 
 if TYPE_CHECKING:
     import argparse

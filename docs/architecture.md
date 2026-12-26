@@ -54,7 +54,7 @@ If any copies are found, the last copy's SHA is the suggested `--fork` boundary.
 
 ## 5. Submodule gates
 
-Submodule readers live in `_git.py` and pre-flight gates in `_guards.py`:
+Submodule readers live in `_worktree.py` and pre-flight gates in `_guards.py`:
 
 - `_submodule_paths(worktree)` parses `.gitmodules` with `configparser` and returns existing paths. Because git accepts `.gitmodules` syntax that `configparser` rejects (such as repeated `[submodule "x"]` sections), parse failures raise `TreeError`: cascade health checks warn and let git surface any submodule failure.
 - `_check_submodule_health(worktree, submodule_path)` resolves the submodule's `.git` file to its gitdir and checks that `HEAD` exists without invoking git, since git crashes on corrupted submodules. A missing `.git` (uninitialized) counts as healthy for cascades because rebasing needs no submodule content.
@@ -92,12 +92,14 @@ Only three cases can supply `error.remedy` argv. Previews and all other refusals
 
 ```mermaid
 flowchart TB
-  L5["L5: CLI surface (parser, main, JSON envelope)"]
-  L4["L4: Command handlers (flat, no cross-imports)"]
-  L3["L3: Display, pre-flight gates, cascade engine"]
-  L2["L2: Dependency graph, discovery, fork & stale-fork"]
-  L1["L1: Git subprocess, config, worktree, submodule, prompt"]
+  L6["L6: CLI surface (parser, main, JSON envelope)"]
+  L5["L5: Command handlers (flat, no cross-imports)"]
+  L4["L4: Display, pre-flight gates, cascade engine, split helpers"]
+  L3["L3: Dependency graph, discovery, fork & stale-fork"]
+  L2["L2: Worktree status, porcelain, rebase/sequencer/stash, submodules, removal"]
+  L1["L1: Git subprocess, color, config, branch refs, prompt, skills"]
   L0["L0: Errors, subcommand registry, roff & completion renderers"]
+  L6 --> L5
   L5 --> L4
   L4 --> L3
   L3 --> L2
@@ -108,10 +110,11 @@ flowchart TB
 `git_tree/` is organized into flat modules in a strictly acyclic, one-way import graph. `RANK` in `tests/test_repo_structure.py` is the authoritative module list and layer order; do not duplicate the per-module list in docs.
 
 - **L0** holds dependency-free foundations: error types and the closed `ErrorKind` `StrEnum`, the `@subcommand` registry, and the parser-driven man page and shell-completion renderers.
-- **L1** wraps git subprocesses, config access (including fork-commit reads and writes), ANSI color, worktree/submodule/rebase state readers, interactive prompts, and bundled skill discovery and ownership checks.
-- **L2** models the branch dependency graph (`Graph`, frozen `BranchInfo`), builds it silently from git config and `git worktree list` (`discover()`), exposes `warn_graph_diagnostics()` so each command emits orphan/cycle warnings to stderr once per invocation, resolves roots and `--fork` arguments, and detects stale forks. `Graph` carries `parent_of`, `children_of`, `branches`, `worktree_of` (including roots, which have no `BranchInfo`), plus `cycles` and `orphans` diagnostics.
-- **L3** holds tree display (including concurrent worktree hydration via `BranchSnapshot` and JSON serialization), pre-flight safety gates, and the cascade engine.
-- **L4** holds every per-command handler. Command modules never import each other; helpers shared by multiple commands live below L4 (such as `_guards`, `_engine`, or `_skills`).
-- **L5** (`cli.py`) owns the CLI boundary: `_build_parser()` (the single source of truth feeding dispatch, `-h`, roff man page, and bash/zsh completions), `main()`, JSON envelope rendering, flag scoping (`--all` rejected with subcommands, `-y/--yes` only on confirming commands, and `_NON_JSON_COMMANDS` `log`/`manpage`/`completions` rejecting `--json` and leading `--no-input` with exit 2), and the two non-envelope commands (`completions` and `manpage`).
+- **L1** wraps git subprocesses, ANSI color, branch-ref helpers, config access (including fork-commit and tree-config reads and writes), interactive prompts, and bundled skill discovery and ownership checks.
+- **L2** reads and manipulates worktree-scoped state: porcelain status and worktree-list parsing (`_worktree_entries`), rebase/sequencer/stash state readers, submodule inspection and initialization, and identity-checked worktree removal (`RemovalTarget`).
+- **L3** models the branch dependency graph (`Graph`, frozen `BranchInfo`), builds it silently from git config and `git worktree list` (`discover()`), exposes `warn_graph_diagnostics()` so each command emits orphan/cycle warnings to stderr once per invocation, resolves roots and `--fork` arguments, and detects stale forks. `Graph` carries `parent_of`, `children_of`, `branches`, `worktree_of` (including roots, which have no `BranchInfo`), plus `cycles` and `orphans` diagnostics.
+- **L4** holds tree display (including concurrent worktree hydration via `BranchSnapshot` and JSON serialization), pre-flight safety gates, the cascade engine, and shared split-command helpers.
+- **L5** holds every per-command handler. Command modules never import each other; helpers shared by multiple commands live below L5 (such as `_guards`, `_engine`, `_split`, or `_skills`).
+- **L6** (`cli.py`) owns the CLI boundary: `_build_parser()` (the single source of truth feeding dispatch, `-h`, roff man page, and bash/zsh completions), `main()`, JSON envelope rendering, flag scoping (`--all` rejected with subcommands, `-y/--yes` only on confirming commands, and `_NON_JSON_COMMANDS` `log`/`manpage`/`completions` rejecting `--json` and leading `--no-input` with exit 2), and the two non-envelope commands (`completions` and `manpage`).
 
 `__init__.py` (which imports every `_cmd_*` subcommand module to run its `@subcommand` decorator) and `__main__.py` (which invokes `cli:main`) sit outside the rank table in `NOT_LAYERED`.

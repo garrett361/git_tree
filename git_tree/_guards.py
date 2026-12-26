@@ -12,31 +12,33 @@ from typing import TYPE_CHECKING
 from git_tree._errors import ErrorKind, TreeError
 from git_tree._git import (
     _branch_ref,
-    _check_submodule_health,
     _config_bool,
-    _foreign_rebase_abort_hint,
-    _foreign_rebase_phrase,
-    _foreign_rebase_reason,
     _get_fork_commit,
-    _gitlink_paths,
-    _has_active_rebase,
-    _has_active_rebase_safe,
-    _has_unmerged,
     _merge_base,
-    _pending_sequencer_op,
-    _submodule_paths,
-    _worktree_status,
     git,
     git_nul,
 )
 from git_tree._graph import _stale_fork_boundary
+from git_tree._worktree import (
+    _check_submodule_health,
+    _foreign_rebase_abort_hint,
+    _foreign_rebase_phrase,
+    _foreign_rebase_reason,
+    _gitlink_paths,
+    _has_active_rebase,
+    _has_active_rebase_safe,
+    _has_unmerged,
+    _pending_sequencer_op,
+    _submodule_paths,
+    _worktree_status,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from git_tree._git import WorktreeStatus
     from git_tree._graph import Graph
+    from git_tree._worktree import WorktreeStatus
 
 
 def _refuse_main_worktree(branches: list[str], graph: Graph) -> None:

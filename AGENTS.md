@@ -14,13 +14,13 @@ Daily helpers: `uv sync` installs dev dependencies, `uv run ruff check . --fix` 
 
 ## Architecture
 
-`git_tree/` is organized as flat modules in six strictly one-way layers (L0 foundations through L5 `cli.py`, entry point `git_tree.cli:main`). `RANK` in `tests/test_repo_structure.py` is the authoritative module list and layer order; see [docs/architecture.md](docs/architecture.md) for the design rationale behind dependency storage, fork boundaries, stale-fork detection, and submodule gates.
+`git_tree/` is organized as flat modules in seven strictly one-way layers (L0 foundations through L6 `cli.py`, entry point `git_tree.cli:main`). `RANK` in `tests/test_repo_structure.py` is the authoritative module list and layer order; see [docs/architecture.md](docs/architecture.md) for the design rationale behind dependency storage, fork boundaries, stale-fork detection, and submodule gates.
 
 **Adding a subcommand** touches three sites:
 
 1. Add `cmd_<name>(args)` in `git_tree/_cmd_<name>.py`, decorated with `@subcommand("<name>", "<help>", arguments=arguments)` (passing `description=` when `<cmd> -h` needs more than the one-line `<help>`) and, unless the command takes no flags (as in `git_tree/_cmd_log.py`), an `arguments(p)` function for its `add_argument` calls. Tag branch or path arguments with `_set_completer(p.add_argument(...), "git_heads" | "directories")`, and add `-y/--yes` only on commands that confirm.
 2. Add `import git_tree._cmd_<name>` to `git_tree/__init__.py`. Importing the module runs the decorator that populates `_registry.COMMANDS` for `_build_parser()`; omitting it fails `test_every_command_module_is_registered`.
-3. Add a `RANK` entry of `4` in `tests/test_repo_structure.py`; omitting it fails `test_every_module_has_a_declared_rank`.
+3. Add a `RANK` entry of `5` in `tests/test_repo_structure.py`; omitting it fails `test_every_module_has_a_declared_rank`.
 
 The parser in `cli.py` is the single source of truth: those three edits wire dispatch (`args.func`), `-h`, the roff man page (`_render_manpage`), and bash/zsh completions (`_render_completions`). Commands with no JSON form (`log`, `manpage`, `completions`, listed in `_NON_JSON_COMMANDS`) omit the shared `--json`/`--no-input` parent parser and reject `--json` and leading `--no-input` with exit 2 before dispatch (`manpage` and `completions` set no `func`, and `main()` passes the parser to `cmd_manpage` and `cmd_install`). If a new command creates a worktree, add it to the hand-written `parametrize` list in `tests/test_submodules.py::TestWorktreeCreationInitsSubmodules` so submodule initialization is checked.
 
@@ -28,7 +28,8 @@ The parser in `cli.py` is the single source of truth: those three edits wire dis
 
 - `Color`, `_set_color_disabled`, `_use_color`, and `_color` live in `_git` because `git_echo` dims its own output and `_run` sets `TERM=dumb` for git subprocesses when color is disabled under `--json`.
 - `_tree_json` lives in `_display`, not `_graph`, because it shares `BranchSnapshot`, `_pending_commit_count`, and `_ahead_behind` with `format_tree` and `_hydrate`.
-- Helpers shared by multiple commands live below L4 (such as `inspect_worktree_hazards` in `_guards`, or bundled skill discovery and ownership checks in `_skills`) so command modules never import each other.
+- `_read_rebase_state` and `_worktree_entries` live together in `_worktree` (L2, above L1 `_git` and below L3 `_graph`) because `RemovalTarget` identity checks read both worktree porcelain entries and `rebase-*/head-name` state files, while `discover()` in `_graph` needs both `_worktree_entries` and `_active_rebase_branch`.
+- Helpers shared by multiple commands live below L5 (such as `inspect_worktree_hazards` in `_guards`, or bundled skill discovery and ownership checks in `_skills`) so command modules never import each other.
 
 ## Principles and invariants
 

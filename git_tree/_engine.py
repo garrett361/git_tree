@@ -10,18 +10,9 @@ from typing import TYPE_CHECKING, NoReturn
 
 from git_tree._errors import ConflictError, ErrorKind, TreeError
 from git_tree._git import (
-    _active_rebase_branch,
-    _active_rebase_onto,
     _branch_ref,
-    _foreign_rebase_abort_hint,
-    _foreign_rebase_phrase,
-    _foreign_rebase_reason,
     _get_fork_commit,
-    _has_active_rebase,
-    _has_unmerged,
     _set_fork_commit,
-    _stash_push_if_created,
-    _worktree_status,
     current_branch,
     git,
     git_echo,
@@ -30,6 +21,17 @@ from git_tree._git import (
     git_ok,
 )
 from git_tree._graph import _effective_parent_of
+from git_tree._worktree import (
+    _active_rebase_branch,
+    _active_rebase_onto,
+    _foreign_rebase_abort_hint,
+    _foreign_rebase_phrase,
+    _foreign_rebase_reason,
+    _has_active_rebase,
+    _has_unmerged,
+    _stash_push_if_created,
+    _worktree_status,
+)
 
 if TYPE_CHECKING:
     from git_tree._graph import BranchInfo, Graph

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 from git_tree._errors import TreeError
 from git_tree._git import (
     _branch_ref,
-    _init_submodules_or_warn,
     _merge_base,
     _set_fork_commit,
     current_branch,
@@ -21,6 +20,7 @@ from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import _require_worktrees
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
+from git_tree._worktree import _init_submodules_or_warn
 
 if TYPE_CHECKING:
     import argparse

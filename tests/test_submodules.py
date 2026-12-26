@@ -17,14 +17,14 @@ from git_tree._cmd_remove import cmd_remove
 from git_tree._cmd_split_child import cmd_split_child
 from git_tree._cmd_split_parent import cmd_split_parent
 from git_tree._errors import TreeError
-from git_tree._git import (
+from git_tree._graph import discover
+from git_tree._worktree import (
     _check_submodule_health,
     _force_remove_worktree,
     _has_active_rebase,
     _submodule_paths,
     inspect_removal_target,
 )
-from git_tree._graph import discover
 from git_tree.cli import main
 
 from .conftest import (

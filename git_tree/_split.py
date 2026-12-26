@@ -12,7 +12,6 @@ from git_tree._git import (
     _branch_ref,
     _get_fork_commit,
     _get_tree_parent,
-    _init_submodules_or_warn,
     _merge_base,
     _resolve_commit,
     _run,
@@ -26,6 +25,7 @@ from git_tree._git import (
 )
 from git_tree._prompt import _prompt, _require_input, _select_one
 from git_tree._render import _set_completer
+from git_tree._worktree import _init_submodules_or_warn
 
 if TYPE_CHECKING:
     import argparse

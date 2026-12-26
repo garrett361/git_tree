@@ -20,27 +20,28 @@ RANK = {
     "_git": 1,
     "_prompt": 1,
     "_skills": 1,
-    "_graph": 2,
-    "_display": 3,
-    "_guards": 3,
-    "_engine": 3,
-    "_split": 3,
-    "_cmd_install": 4,
-    "_cmd_skills": 4,
-    "_cmd_tree": 4,
-    "_cmd_branch": 4,
-    "_cmd_continue": 4,
-    "_cmd_attach": 4,
-    "_cmd_detach": 4,
-    "_cmd_remove": 4,
-    "_cmd_rebuild": 4,
-    "_cmd_propagate": 4,
-    "_cmd_rebase": 4,
-    "_cmd_split_child": 4,
-    "_cmd_split_parent": 4,
-    "_cmd_push": 4,
-    "_cmd_log": 4,
-    "cli": 5,
+    "_worktree": 2,
+    "_graph": 3,
+    "_display": 4,
+    "_guards": 4,
+    "_engine": 4,
+    "_split": 4,
+    "_cmd_install": 5,
+    "_cmd_skills": 5,
+    "_cmd_tree": 5,
+    "_cmd_branch": 5,
+    "_cmd_continue": 5,
+    "_cmd_attach": 5,
+    "_cmd_detach": 5,
+    "_cmd_remove": 5,
+    "_cmd_rebuild": 5,
+    "_cmd_propagate": 5,
+    "_cmd_rebase": 5,
+    "_cmd_split_child": 5,
+    "_cmd_split_parent": 5,
+    "_cmd_push": 5,
+    "_cmd_log": 5,
+    "cli": 6,
 }
 
 # `__init__.py` holds nothing but the side-effect imports that run the `@subcommand` decorators,
@@ -121,7 +122,7 @@ def test_imports_only_reach_strictly_lower_ranks() -> None:
 def test_nothing_imports_the_cli_surface() -> None:
     importers = sorted({src for src, dst in _edges() if dst == "cli"})
     assert not importers, (
-        f"modules importing cli: {importers}. cli(L5) imports every command module to build the "
+        f"modules importing cli: {importers}. cli(L6) imports every command module to build the "
         "parser, so any edge back into it is a cycle; the shared name belongs one layer down."
     )
 
@@ -135,7 +136,7 @@ def test_no_command_module_imports_another_command_module() -> None:
     assert not violations, (
         "command modules must not import each other: "
         + "; ".join(violations)
-        + ". A helper two commands share belongs below L4 (such as _guards, _engine, or _skills), "
+        + ". A helper two commands share belongs below L5 (such as _guards, _engine, or _skills), "
         "which is what keeps the command layer flat."
     )
 

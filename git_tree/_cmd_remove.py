@@ -8,13 +8,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._display import BranchSnapshot, _ahead_behind, format_tree
 from git_tree._errors import TreeError
-from git_tree._git import (
-    _force_remove_worktree,
-    _has_active_rebase_safe,
-    _unset_tree_config,
-    current_branch,
-    inspect_removal_target,
-)
+from git_tree._git import _unset_tree_config, current_branch
 from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
 from git_tree._guards import (
     _refuse_main_worktree,
@@ -24,6 +18,11 @@ from git_tree._guards import (
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
+from git_tree._worktree import (
+    _force_remove_worktree,
+    _has_active_rebase_safe,
+    inspect_removal_target,
+)
 
 if TYPE_CHECKING:
     import argparse
