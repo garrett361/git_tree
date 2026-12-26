@@ -147,8 +147,6 @@ def format_tree(
     name = f"'{root}'" if stream is sys.stderr else root
     lines: list[str] = [f"{marker}{name}"]
     children = graph.children_of.get(root, [])
-    # The whole tree shares one remote, anchored at its actual root (which may be above
-    # `root` when rendering a mid-tree subtree, e.g. a propagate/rebase preview).
     _, tree_remote = _root_remote(graph, root)
     _format_subtree(
         graph,
@@ -178,7 +176,6 @@ def _format_subtree(
     snapshots: dict[str, BranchSnapshot] | None = None,
     optional_locks: bool = True,
 ) -> None:
-    # The graph is acyclic: discover() prunes any cycle, so this recursion is bounded.
     for i, child in enumerate(children):
         is_last = i == len(children) - 1
         connector = BOX_ELBOW if is_last else BOX_TEE
@@ -254,14 +251,10 @@ def _tree_json(
             if b not in seen:
                 seen.add(b)
                 ordered.append(b)
-    # Broken branches — an orphaned (missing) parent, or a cycle — have their edges dropped, so
-    # the walks above miss the childless ones. Surface them too (an agent repairing a tree needs
-    # their worktree + status), tagged below so they aren't mistaken for healthy roots.
-    # These sets are disjoint: an orphan is never added to parent_of, and _find_cycles only walks
-    # parent_of — so a branch can't be both. (Two separate `if`s below are safe either way.)
     orphan_parent = dict(graph.orphans)
     cyclic = {b for cycle in graph.cycles for b in cycle}
-    for b in sorted(set(orphan_parent) | cyclic):
+    broken = sorted(set(orphan_parent) | cyclic)
+    for b in broken:
         if b not in seen:
             seen.add(b)
             ordered.append(b)
@@ -347,14 +340,15 @@ def _hydrate(
 ) -> dict[str, BranchSnapshot]:
     """Concurrently gather per-worktree state snapshots for the given branches."""
     targets = [
-        info for b in branches if (info := graph.branches.get(b)) and info.worktree is not None
+        (info, info.worktree)
+        for b in branches
+        if (info := graph.branches.get(b)) and info.worktree is not None
     ]
     if not targets:
         return {}
 
-    def snapshot(info: BranchInfo) -> tuple[str, BranchSnapshot]:
-        wt = info.worktree
-        assert wt is not None  # filtered above
+    def snapshot(target: tuple[BranchInfo, Path]) -> tuple[str, BranchSnapshot]:
+        info, wt = target
         parent = graph.parent_of.get(info.name)
         _, remote = _root_remote(graph, info.name)
         json_fields = (

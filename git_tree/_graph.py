@@ -29,8 +29,7 @@ if TYPE_CHECKING:
 
 
 def _resolve_fork_arg(branch: str, commit: str) -> str:
-    """Resolve a user-supplied `--fork` to a full sha, refusing one `_get_fork_commit` would
-    not honor (not an ancestor of `branch`) rather than letting it fall back to merge-base."""
+    """Resolve a `--fork` revision to a full commit SHA that is an ancestor of `branch`."""
     sha = _resolve_commit(commit)
     if not sha:
         raise TreeError(f"Option --fork '{commit}' is not a commit.", code=4)
@@ -44,22 +43,11 @@ def _resolve_fork_arg(branch: str, commit: str) -> str:
 
 
 def _stale_fork_boundary(branch: str, parent: str, stored_fork: str | None = None) -> str | None:
-    """The commit `branch` should replay from instead of its fork, or None if the fork is sound.
-
-    A fork is stale when `branch` does not descend from `parent` and its replay range opens with
-    its own copies of commits `parent` gained since the fork, typically because `parent` was
-    rewritten and `branch` was then attached at their merge-base. Replaying the copies re-applies
-    work `parent` already has, possibly in another order, so it conflicts; the cascade's
-    `--no-reapply-cherry-picks` cannot drop them, since the fork is passed as `<upstream>` and
-    nothing on that side is compared. Candidates are the leading commits whose subjects match
-    `fork..parent`, each parent commit at most once; the copies are the leading candidates that
-    are also patch-equivalent to a parent commit, so a commit matching only by subject ("wip")
-    is never dropped. A range with merges is never flagged. Returns the last copy.
-    """
+    """Return the last copied parent commit at the start of `fork..branch`, or None."""
     parent_ref = _branch_ref(parent)
     branch_ref = _branch_ref(branch)
-    # A missing parent (an orphan read by `--json`) has nothing to copy from.
-    if not git_ok("rev-parse", "--verify", "--quiet", parent_ref):
+    parent_exists = git_ok("rev-parse", "--verify", "--quiet", parent_ref)
+    if not parent_exists:
         return None
     if git_ok("merge-base", "--is-ancestor", parent_ref, branch_ref):
         return None
@@ -71,24 +59,20 @@ def _stale_fork_boundary(branch: str, parent: str, stored_fork: str | None = Non
     parent_subjects = Counter(git_lines("log", "--format=%s", f"{fork}..{parent_ref}"))
     if not parent_subjects:
         return None
-    run: list[str] = []
+    subject_matched_commits: list[str] = []
     for line in git_lines("log", "--reverse", "--format=%H %s", f"{fork}..{branch_ref}"):
         sha, _, subject = line.partition(" ")
         if not parent_subjects[subject]:
             break
         parent_subjects[subject] -= 1
-        run.append(sha)
-    if not run:
+        subject_matched_commits.append(sha)
+    if not subject_matched_commits:
         return None
-    # `git cherry <parent> <last> <first>^` marks each commit of the run, oldest first, with `-`
-    # when a patch-equivalent commit is on `parent` but not the run, here meaning `fork..parent`.
-    copies = list(
-        takewhile(
-            lambda line: line.startswith("- "),
-            git_lines("cherry", parent_ref, run[-1], f"{run[0]}^"),
-        )
+    cherry_lines = git_lines(
+        "cherry", parent_ref, subject_matched_commits[-1], f"{subject_matched_commits[0]}^"
     )
-    return copies[-1][2:] if copies else None
+    equivalent_prefix = list(takewhile(lambda line: line.startswith("- "), cherry_lines))
+    return equivalent_prefix[-1][2:] if equivalent_prefix else None
 
 
 @dataclass(frozen=True)
@@ -113,12 +97,8 @@ class Graph:
     parent_of: dict[str, str] = field(default_factory=dict)
     children_of: dict[str, list[str]] = field(default_factory=dict)
     branches: dict[str, BranchInfo] = field(default_factory=dict)
-    # Worktree path per branch for every worktree git knows about, roots included (roots
-    # have no BranchInfo, so this is the only place their worktree is recorded).
     worktree_of: dict[str, Path] = field(default_factory=dict)
     main_worktree: Path | None = None
-    # Diagnostics surfaced by discover(): dependency cycles (each a node list) and
-    # branches whose configured tree-parent no longer exists.
     cycles: list[list[str]] = field(default_factory=list)
     orphans: list[tuple[str, str]] = field(default_factory=list)
 
@@ -143,12 +123,7 @@ def roots(graph: Graph) -> list[str]:
 
 
 def root_of(graph: Graph, branch: str) -> str:
-    """Walk the (functional, acyclic) parent chain up to this branch's root.
-
-    Returns `branch` unchanged when it has no parent — it is itself a root, or it is
-    not registered in the tree at all (callers distinguish the two). `discover` prunes
-    cycles, so the `seen` guard is purely defensive against a malformed graph.
-    """
+    """Walk `branch`'s parent chain up to its root, returning `branch` if it has no parent."""
     seen: set[str] = set()
     while branch in graph.parent_of and branch not in seen:
         seen.add(branch)
@@ -157,24 +132,14 @@ def root_of(graph: Graph, branch: str) -> str:
 
 
 def _root_remote(graph: Graph, branch: str) -> tuple[str, str | None]:
-    """The tree root for `branch` and that root's configured remote (None if unset).
-
-    A tree has one remote, defined on its root; every branch in the tree pushes there
-    and shows ahead/behind against it.
-    """
+    """Return `(root, remote)` for `branch`'s tree, with `remote` None if unset."""
     root = root_of(graph, branch)
     remote = _branch_remote(root) or None
     return root, remote
 
 
 def _find_cycles(graph: Graph) -> list[list[str]]:
-    """Return each parent-chain cycle (in loop order), or [] if the tree is acyclic.
-
-    `tree-parent-branch` config is free-form, so a user can create a cycle
-    (A→B→A) or self-parent (A→A). The parent graph is functional (one parent per
-    node), so each weakly-connected component has at most one cycle and a simple
-    walk finds it.
-    """
+    """Return every parent-chain cycle in loop order, or an empty list if acyclic."""
     cycles: list[list[str]] = []
     seen: set[str] = set()
     for start in graph.parent_of:
@@ -192,11 +157,19 @@ def _find_cycles(graph: Graph) -> list[list[str]]:
     return cycles
 
 
+def _prune_cyclic_edges(graph: Graph, cycles: list[list[str]]) -> None:
+    """Drop parent-child edges on cyclic nodes while preserving their branch entries."""
+    for node in {b for cycle in cycles for b in cycle}:
+        parent = graph.parent_of.pop(node, None)
+        if parent is not None and node in graph.children_of.get(parent, []):
+            graph.children_of[parent].remove(node)
+            if not graph.children_of[parent]:
+                del graph.children_of[parent]
+
+
 def _parse_worktree_entries(entries: Sequence[Sequence[str]]) -> list[WorktreeRecord]:
     """Parse `git worktree list --porcelain -z` records into plain values."""
     records: list[WorktreeRecord] = []
-    # Parse the whole record before deciding whether to keep it: git emits the `prunable`
-    # marker after the branch/detached line.
     for entry in entries:
         path: Path | None = None
         branch: str | None = None
@@ -223,13 +196,11 @@ def build_graph(
 ) -> Graph:
     """Build a Graph from gathered branch config, worktree records, and mid-rebase branches."""
     graph = Graph()
-    rebased = rebased_branches or {}
+    mid_rebase_branches = rebased_branches or {}
 
     worktree_map: dict[str, Path] = {}
-    detached_worktrees: list[Path] = []
+    detached_paths: list[Path] = []
     for index, record in enumerate(worktrees):
-        # A prunable worktree's directory is gone (rm -rf'd but not `git worktree prune`d).
-        # Dropping it degrades to "no worktree", which surfaces a clean error downstream.
         if record.prunable:
             continue
         if index == 0:
@@ -237,13 +208,10 @@ def build_graph(
         if record.branch is not None:
             worktree_map[record.branch] = record.path
         elif record.detached:
-            # Detached mid-rebase: recover its branch name below. Applies to the primary
-            # worktree too (it reports `detached` as the first record), not just linked ones.
-            detached_worktrees.append(record.path)
+            detached_paths.append(record.path)
 
-    # Recover branch names for detached worktrees (mid-rebase)
-    for wt_path in detached_worktrees:
-        if name := rebased.get(wt_path):
+    for wt_path in detached_paths:
+        if name := mid_rebase_branches.get(wt_path):
             worktree_map[name] = wt_path
 
     graph.worktree_of = worktree_map
@@ -272,15 +240,7 @@ def build_graph(
     cycles = _find_cycles(graph)
     graph.cycles = cycles
     if cycles:
-        # Prune the cyclic edges so an unrelated cycle can't block a healthy tree. Splice
-        # each cyclic node out of its parent's children list, then drop its parent edge;
-        # keep its `branches` entry. Non-cyclic children of a cyclic node keep valid edges.
-        for node in {b for cycle in cycles for b in cycle}:
-            parent = graph.parent_of.pop(node, None)
-            if parent is not None and node in graph.children_of.get(parent, []):
-                graph.children_of[parent].remove(node)
-                if not graph.children_of[parent]:
-                    del graph.children_of[parent]
+        _prune_cyclic_edges(graph, cycles)
 
     return graph
 

@@ -160,8 +160,6 @@ def _require_worktrees(branches: list[str], graph: Graph) -> None:
 
 def _mid_rebase_branches(branches: list[str], graph: Graph) -> list[tuple[str, Path]]:
     """The branches whose worktree has a rebase in progress, with that worktree."""
-    # A worktree that cannot be inspected answers no: the worktree and cleanliness gates report
-    # that far better than a guard built on top of them.
     found: list[tuple[str, Path]] = []
     for b in branches:
         wt = graph.worktree_of.get(b)
@@ -171,14 +169,7 @@ def _mid_rebase_branches(branches: list[str], graph: Graph) -> list[tuple[str, P
 
 
 def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str]) -> None:
-    # An in-scope branch that is mid-rebase is a *resume point*, not a failure — PROVIDED the
-    # rebase is git-tree's own cascade (its `onto` is an ancestor-or-equal of the branch's
-    # tree-parent) and its conflicts are resolved; `_resume_branch` will finish it. So:
-    #   - clean git-tree mid-rebase        -> allow
-    #   - git-tree mid-rebase, unmerged    -> refuse: resolve, then re-run resume_cmd
-    #   - foreign mid-rebase (bad onto)    -> refuse: not ours to drive
-    #   - conflicted, not mid-rebase       -> refuse (as before)
-    # Plain dirty (no conflict, no rebase) still passes: `_rebase_branch` stashes it.
+    """Refuse foreign rebases, pending sequencer ops, or unresolved conflicts."""
     unresolved: list[tuple[str, Path]] = []
     foreign: list[tuple[str, Path, str, str]] = []
     pending: list[tuple[str, Path, str]] = []
@@ -249,17 +240,11 @@ def _require_common_history(pairs: list[tuple[str, str]]) -> None:
 
 
 def _require_ready(branches: list[str], graph: Graph, resume_cmd: list[str]) -> None:
-    """Preflight gate for a cascade: worktrees present, submodules healthy, worktrees clean
-    (an in-scope git-tree mid-rebase is allowed — it's a resume point, see `_require_clean_state`).
-
-    Order matters: worktree and submodule-health checks run before `_require_clean_state`,
-    because `git status` crashes on a corrupted submodule. Each underlying check is a no-op
-    on an empty list.
-    """
+    """Run cascade preflight gates: worktrees, submodule health, clean state, and common history."""
     _require_worktrees(branches, graph)
     _require_healthy_submodules(branches, graph)
     _require_clean_state(branches, graph, resume_cmd)
-    pairs = [
+    non_rebasing_pairs = [
         (b, parent)
         for b in branches
         if (parent := graph.parent_of.get(b))
@@ -267,7 +252,7 @@ def _require_ready(branches: list[str], graph: Graph, resume_cmd: list[str]) -> 
             (info := graph.branches.get(b)) and info.worktree and _has_active_rebase(info.worktree)
         )
     ]
-    _require_common_history(pairs)
+    _require_common_history(non_rebasing_pairs)
 
 
 def _require_fresh_forks(
@@ -278,10 +263,7 @@ def _require_fresh_forks(
     rebase_onto: tuple[str, str] | None = None,
     rebase_flags: list[str] | None = None,
 ) -> None:
-    """Refuse a cascade that would replay any of `branches` from a stale fork (see
-    `_stale_fork_boundary`), before anything is rewritten. `rebase_onto=(branch, target)` names
-    the branch `git tree rebase` is moving, so its remedy is `rebase --fork` rather than the
-    `attach --fork` every other branch gets. `--allow-stale-fork` skips this gate."""
+    """Refuse before rewriting if any branch in `branches` would replay from a stale fork."""
     stale: list[str] = []
     remedy = None
     lines = ["These branches would replay from a stale fork:"]
@@ -333,9 +315,6 @@ def _require_healthy_submodules(branches: list[str], graph: Graph) -> None:
         try:
             sub_paths = _submodule_paths(info.worktree)
         except TreeError as err:
-            # Unlike the removal gate, nothing here is about to delete anything, so warn and skip
-            # an unreadable .gitmodules rather than blocking a cascade. The rebase itself will
-            # surface any real submodule problem.
             print(
                 f"Warning: skipping submodule health check for '{b}': {err.message}",
                 file=sys.stderr,
@@ -354,23 +333,7 @@ def _require_healthy_submodules(branches: list[str], graph: Graph) -> None:
 
 
 def _require_initialized_submodules(worktree: Path, commit: str, branch: str) -> None:
-    """Pre-flight for a `git reset --hard <commit>` in `worktree`: refuse when a submodule the
-    target records is not usable and `submodule.recurse` is set.
-
-    `submodule.recurse` makes `reset` recurse, and recursing into a submodule whose gitdir it
-    cannot open aborts with `could not reset submodule index` *after* the superproject index and
-    worktree are partly rewritten. `git worktree add` populates no submodules, so any worktree not
-    created by `git tree` is a candidate. `_require_healthy_submodules` cannot stand in for this:
-    it reads the worktree and calls a missing `.git` benign, which is right for a cascade but is
-    exactly the case that breaks a reset.
-
-    Both unusable states block, and they need different repairs: no `.git` at all is uninitialized
-    and an init fixes it, while a `.git` whose gitdir does not resolve is corrupted and an init can
-    fail on it outright, so that one goes to `rebuild`.
-
-    Gated on the config because with recursion off the reset succeeds, merely leaving submodules
-    stale, which is a supported choice and not ours to block.
-    """
+    """Refuse `reset --hard` when `submodule.recurse` is set and a target gitlink is unusable."""
     if not _config_bool("submodule.recurse", cwd=worktree):
         return
     uninitialized: list[str] = []
