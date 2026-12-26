@@ -69,7 +69,7 @@ def cmd_remove(args: argparse.Namespace) -> dict:
 
     target = args.branch
     if target is None:
-        _require_input(args, "branch to remove", "the branch argument")
+        _require_input("branch to remove", "the branch argument", no_input=args.no_input)
         # No branch given: pick from removable tree-branches that have a worktree. The
         # picker doesn't pre-filter dirty ones — the clean gate below still catches them.
         candidates = sorted(
@@ -185,7 +185,11 @@ def cmd_remove(args: argparse.Namespace) -> dict:
     print(file=sys.stderr)
     if args.dry_run:
         return {"branches": subtree}
-    if not _proceed(args, "Remove these worktrees and detach the branches?"):
+    if not _proceed(
+        "Remove these worktrees and detach the branches?",
+        yes=args.yes,
+        no_input=args.no_input,
+    ):
         return {"branches": []}
 
     # Recheck dirt and rebases across the whole subtree unless --force waived those checks.

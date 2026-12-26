@@ -16,18 +16,6 @@ from git_tree.cli import main
 from .conftest import RepoHelper, cli_args
 
 
-def _parent_ns(**kwargs) -> object:
-    return cli_args(command="split-parent", **kwargs)
-
-
-def _child_ns(**kwargs) -> object:
-    return cli_args(command="split-child", **{"yes": True, **kwargs})
-
-
-def _no_prompt(*_args, **_kwargs):
-    raise AssertionError("interactive prompt should not be reached")
-
-
 class TestSplitParent:
     def test_splits_branch_into_parent_and_child(
         self, repo: RepoHelper, monkeypatch, pick_fzf
@@ -46,7 +34,7 @@ class TestSplitParent:
         pick_fzf(split_line)
         monkeypatch.setattr("builtins.input", lambda _: next(inputs))
 
-        cmd_split_parent(_parent_ns())
+        cmd_split_parent(cli_args())
 
         graph = discover()
         assert graph.parent_of["feature-base"] == "main"
@@ -68,7 +56,7 @@ class TestSplitParent:
         repo.commit("second")
         repo.git("tag", "topic", base)
 
-        cmd_split_parent(_parent_ns(after=split, name="prior", no_worktree=True))
+        cmd_split_parent(cli_args(after=split, name="prior", no_worktree=True))
 
         assert discover().parent_of == {"topic": "prior", "prior": "main"}
         assert repo.git("config", "branch.topic.tree-fork-commit") == split
@@ -88,7 +76,7 @@ class TestSplitParent:
         monkeypatch.setattr("builtins.input", lambda _: next(inputs))
 
         with pytest.raises(TreeError):
-            cmd_split_parent(_parent_ns())
+            cmd_split_parent(cli_args())
 
         assert discover().parent_of["feature"] == "main"
 
@@ -98,7 +86,7 @@ class TestSplitParent:
         repo.commit("f1.txt", "f1", "only commit")
 
         with pytest.raises(TreeError):
-            cmd_split_parent(_parent_ns())
+            cmd_split_parent(cli_args())
 
     def test_creates_worktree_when_path_given(
         self, repo: RepoHelper, monkeypatch, pick_fzf, tmp_path
@@ -116,7 +104,7 @@ class TestSplitParent:
         pick_fzf(split_line)
         monkeypatch.setattr("builtins.input", lambda _: next(inputs))
 
-        cmd_split_parent(_parent_ns())
+        cmd_split_parent(cli_args())
 
         worktrees = repo.git("worktree", "list", "--porcelain")
         assert "feature-parent" in worktrees
@@ -140,7 +128,7 @@ class TestSplitParent:
         pick_fzf(split_line)
         monkeypatch.setattr("builtins.input", lambda _: next(inputs))
 
-        cmd_split_parent(_parent_ns())
+        cmd_split_parent(cli_args())
 
         graph = discover()
         assert graph.parent_of["feature-base"] == "main"
@@ -158,11 +146,10 @@ class TestSplitParentNonInteractive:
         repo.commit("f3.txt", "f3", "third on feature")
         return repo.git("log", "--oneline", "--reverse", "main..HEAD").splitlines()
 
-    def test_split_parent_no_worktree(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_split_parent_no_worktree(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         split_hash = self._feature_with_three_commits(repo)[1].split()[0]
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_parent(_parent_ns(after=split_hash, name="feature-base", no_worktree=True))
+        cmd_split_parent(cli_args(after=split_hash, name="feature-base", no_worktree=True))
 
         graph = discover()
         assert graph.parent_of["feature-base"] == "main"
@@ -171,30 +158,27 @@ class TestSplitParentNonInteractive:
         assert "branch refs/heads/feature-base" not in repo.git("worktree", "list", "--porcelain")
 
     def test_after_out_of_range_raises_nothing_created(
-        self, repo: RepoHelper, monkeypatch, no_fzf
+        self, repo: RepoHelper, no_confirm, no_fzf
     ) -> None:
         self._feature_with_three_commits(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
         with pytest.raises(TreeError):
-            cmd_split_parent(_parent_ns(after="main", name="feature-base", no_worktree=True))
+            cmd_split_parent(cli_args(after="main", name="feature-base", no_worktree=True))
 
         assert repo.git("rev-parse", "--verify", "refs/heads/feature-base", check=False) == ""
         assert discover().parent_of["feature"] == "main"
 
-    def test_after_invalid_commit_raises(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_after_invalid_commit_raises(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         self._feature_with_three_commits(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
         with pytest.raises(TreeError):
-            cmd_split_parent(_parent_ns(after="no-such-ref", name="feature-base", no_worktree=True))
+            cmd_split_parent(cli_args(after="no-such-ref", name="feature-base", no_worktree=True))
         assert repo.git("rev-parse", "--verify", "refs/heads/feature-base", check=False) == ""
 
-    def test_worktree_flag_literal_n_is_a_path(self, repo, monkeypatch, no_fzf, tmp_path) -> None:
+    def test_worktree_flag_literal_n_is_a_path(self, repo, no_confirm, no_fzf, tmp_path) -> None:
         split_hash = self._feature_with_three_commits(repo)[1].split()[0]
         wt = str(tmp_path / "n")
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_parent(_parent_ns(after=split_hash, name="feature-base", worktree=wt))
+        cmd_split_parent(cli_args(after=split_hash, name="feature-base", worktree=wt))
 
         assert "branch refs/heads/feature-base" in repo.git("worktree", "list", "--porcelain")
         assert (tmp_path / "n").exists()
@@ -203,13 +187,13 @@ class TestSplitParentNonInteractive:
         split_hash = self._feature_with_three_commits(repo)[1].split()[0]
         monkeypatch.setattr("builtins.input", lambda _: "feature-base")
 
-        cmd_split_parent(_parent_ns(after=split_hash, no_worktree=True))
+        cmd_split_parent(cli_args(after=split_hash, no_worktree=True))
 
         graph = discover()
         assert graph.parent_of["feature-base"] == "main"
         assert graph.parent_of["feature"] == "feature-base"
 
-    def test_root_split_via_after_carries_remote(self, repo, monkeypatch, no_fzf) -> None:
+    def test_root_split_via_after_carries_remote(self, repo, no_confirm, no_fzf) -> None:
         repo.git("branch", "base")
         repo.git("config", "branch.base.remote", "origin")
         repo.checkout("base")
@@ -217,9 +201,8 @@ class TestSplitParentNonInteractive:
         repo.commit("a2.txt", "a2", "second on base")
         repo.commit("a3.txt", "a3", "third on base")
         split_hash = repo.git("log", "--oneline", "--reverse", "base").splitlines()[1].split()[0]
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_parent(_parent_ns(after=split_hash, name="base-bottom", no_worktree=True))
+        cmd_split_parent(cli_args(after=split_hash, name="base-bottom", no_worktree=True))
 
         graph = discover()
         assert "base-bottom" not in graph.parent_of
@@ -227,13 +210,12 @@ class TestSplitParentNonInteractive:
         assert _root_remote(graph, "base") == ("base-bottom", "origin")
 
     def test_missing_worktree_flag_under_no_input_refuses_before_branch_creation(
-        self, repo: RepoHelper, monkeypatch, no_fzf
+        self, repo: RepoHelper, no_confirm, no_fzf
     ) -> None:
         split_hash = self._feature_with_three_commits(repo)[1].split()[0]
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
         with pytest.raises(TreeError) as exc:
-            cmd_split_parent(_parent_ns(after=split_hash, name="feature-base", no_input=True))
+            cmd_split_parent(cli_args(after=split_hash, name="feature-base", no_input=True))
 
         assert exc.value.code == 4
         assert exc.value.kind == "input_required"
@@ -253,11 +235,10 @@ class TestSplitChild:
         c3 = repo.head
         return c1, c2, c3
 
-    def test_child_leaf_split(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_child_leaf_split(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         c1, _c2, c3 = self._feature(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         assert repo.git("rev-parse", "feature") == c1
         assert repo.git("rev-parse", "HEAD") == c1
@@ -282,7 +263,7 @@ class TestSplitChild:
         repo.git("config", "branch.heads/leaf.tree-parent-branch", "heads/feature")
         repo.git("config", "branch.heads/leaf.tree-fork-commit", c3)
 
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         assert repo.git("config", "branch.later.tree-parent-branch") == "feature"
         assert repo.git("config", "branch.heads/leaf.tree-parent-branch") == "later"
@@ -295,21 +276,20 @@ class TestSplitChild:
         tip = repo.git("rev-parse", "feature")
         monkeypatch.setattr("builtins.input", lambda _: "n")
 
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True, yes=False))
+        cmd_split_child(cli_args(after=c1, name="later", no_worktree=True, yes=False))
 
         assert repo.git("rev-parse", "feature") == tip
         assert repo.git("rev-parse", "HEAD") == tip
         branches = repo.git("for-each-ref", "--format=%(refname:short)", "refs/heads/").split()
         assert "later" not in branches
 
-    def test_child_no_input_requires_yes(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_child_no_input_requires_yes(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         c1, _c2, _c3 = self._feature(repo)
         tip = repo.git("rev-parse", "feature")
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
         with pytest.raises(TreeError) as exc:
             cmd_split_child(
-                _child_ns(after=c1, name="later", no_worktree=True, yes=False, no_input=True)
+                cli_args(after=c1, name="later", no_worktree=True, yes=False, no_input=True)
             )
         assert exc.value.code == 4
         assert exc.value.kind == "confirmation_required"
@@ -317,11 +297,12 @@ class TestSplitChild:
         branches = repo.git("for-each-ref", "--format=%(refname:short)", "refs/heads/").split()
         assert "later" not in branches
 
-    def test_child_creates_worktree(self, repo: RepoHelper, monkeypatch, no_fzf, tmp_path) -> None:
+    def test_child_creates_worktree(self, repo: RepoHelper, no_confirm, no_fzf, tmp_path) -> None:
         c1, _c2, _c3 = self._feature(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_child(_child_ns(after=c1, name="later", worktree=str(tmp_path / "wt-later")))
+        cmd_split_child(
+            cli_args(yes=True, after=c1, name="later", worktree=str(tmp_path / "wt-later"))
+        )
 
         assert "branch refs/heads/later" in repo.git("worktree", "list", "--porcelain")
         assert (tmp_path / "wt-later").exists()
@@ -338,7 +319,7 @@ class TestSplitChild:
         (wt / "f2.txt").write_text("dirty edit")
 
         with pytest.raises(TreeError, match="uncommitted changes"):
-            cmd_split_child(_child_ns(after=first, name="later", no_worktree=True))
+            cmd_split_child(cli_args(yes=True, after=first, name="later", no_worktree=True))
 
         assert (wt / "f2.txt").read_text() == "dirty edit"
         assert repo.git("rev-parse", "feature") == tip
@@ -356,7 +337,7 @@ class TestSplitChild:
         monkeypatch.setattr("builtins.input", edit_during_prompt)
 
         with pytest.raises(TreeError, match="uncommitted changes") as exc:
-            cmd_split_child(_child_ns(after=c1, name="later", yes=True))
+            cmd_split_child(cli_args(after=c1, name="later", yes=True))
 
         assert exc.value.code == 4
         assert (repo.work / "f1.txt").read_text() == "concurrent edit"
@@ -375,7 +356,7 @@ class TestSplitChild:
         monkeypatch.setattr("builtins.input", edit_during_confirm)
 
         with pytest.raises(TreeError, match="uncommitted changes") as exc:
-            cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True, yes=False))
+            cmd_split_child(cli_args(after=c1, name="later", no_worktree=True, yes=False))
 
         assert exc.value.code == 4
         assert (repo.work / "f1.txt").read_text() == "concurrent edit"
@@ -396,7 +377,7 @@ class TestSplitChild:
         monkeypatch.setattr("builtins.input", switch_during_prompt)
 
         with pytest.raises(TreeError, match="switched") as exc:
-            cmd_split_child(_child_ns(after=c1, name="later", yes=True))
+            cmd_split_child(cli_args(after=c1, name="later", yes=True))
 
         assert exc.value.code == 4
         assert repo.git("rev-parse", "root") == root_tip
@@ -415,7 +396,7 @@ class TestSplitChild:
         monkeypatch.setattr("builtins.input", commit_during_confirm)
 
         with pytest.raises(TreeError, match="moved") as exc:
-            cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True, yes=False))
+            cmd_split_child(cli_args(after=c1, name="later", no_worktree=True, yes=False))
 
         assert exc.value.code == 4
         assert "f4" in repo.git("log", "-1", "--format=%s", "feature")
@@ -431,7 +412,7 @@ class TestSplitChild:
         name = "Sam's-topic"
 
         with pytest.raises(TreeError) as exc:
-            cmd_split_child(_child_ns(after=first, name=name, no_worktree=True))
+            cmd_split_child(cli_args(yes=True, after=first, name=name, no_worktree=True))
 
         assert repo.git("rev-parse", name) == tip
         reset, delete = exc.value.message.splitlines()[-2:]
@@ -440,7 +421,7 @@ class TestSplitChild:
         assert shlex.split(delete) == [*prefix, "branch", "-D", name]
 
     def test_child_reparents_all_children(
-        self, repo: RepoHelper, monkeypatch, no_fzf, capsys
+        self, repo: RepoHelper, no_confirm, no_fzf, capsys
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
         repo.git("branch", "topic", c3)
@@ -456,8 +437,7 @@ class TestSplitChild:
         topic_fork = repo.git("config", "branch.topic.tree-fork-commit")
         side_fork = repo.git("config", "branch.side.tree-fork-commit")
 
-        monkeypatch.setattr("builtins.input", _no_prompt)
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         err = capsys.readouterr().err
         assert "'feature' (1 commits) → keeps the work" in err
@@ -470,34 +450,31 @@ class TestSplitChild:
         assert repo.git("config", "branch.side.tree-fork-commit") == side_fork
 
     def test_child_name_taken_leaves_branch_unmoved(
-        self, repo: RepoHelper, monkeypatch, no_fzf
+        self, repo: RepoHelper, no_confirm, no_fzf
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
         with pytest.raises(TreeError):
-            cmd_split_child(_child_ns(after=c1, name="main", no_worktree=True))
+            cmd_split_child(cli_args(yes=True, after=c1, name="main", no_worktree=True))
         assert repo.git("rev-parse", "feature") == c3
 
-    def test_child_refuses_dirty_tracked(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_child_refuses_dirty_tracked(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         c1, _c2, c3 = self._feature(repo)
         (repo.work / "f1.txt").write_text("tracked change")
-        monkeypatch.setattr("builtins.input", _no_prompt)
         with pytest.raises(TreeError):
-            cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+            cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
         assert repo.git("rev-parse", "--verify", "refs/heads/later", check=False) == ""
         assert repo.git("rev-parse", "feature") == c3
 
-    def test_child_allows_untracked(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_child_allows_untracked(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         c1, _c2, _c3 = self._feature(repo)
         (repo.work / "brand_new.txt").write_text("untracked")
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         assert repo.git("rev-parse", "feature") == c1
         assert (repo.work / "brand_new.txt").exists()
 
-    def test_child_root_keeps_remote(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_child_root_keeps_remote(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         repo.git("branch", "base")
         repo.git("config", "branch.base.remote", "origin")
         repo.checkout("base")
@@ -506,9 +483,8 @@ class TestSplitChild:
         repo.commit("a2.txt", "a2", "a2")
         repo.commit("a3.txt", "a3", "a3")
         c_head = repo.head
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_child(_child_ns(after=a1, name="base-top", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=a1, name="base-top", no_worktree=True))
 
         graph = discover()
         assert "base" not in graph.parent_of
@@ -525,21 +501,20 @@ class TestSplitChild:
         pick_fzf(split_line)
         monkeypatch.setattr("builtins.input", lambda _: next(inputs))
 
-        cmd_split_child(_child_ns())
+        cmd_split_child(cli_args(yes=True))
 
         graph = discover()
         assert graph.parent_of["later"] == "feature"
         assert repo.git("rev-parse", "feature") == c1
 
     def test_child_worktree_failure_non_fatal(
-        self, repo: RepoHelper, monkeypatch, no_fzf, capsys, tmp_path
+        self, repo: RepoHelper, no_confirm, no_fzf, capsys, tmp_path
     ) -> None:
         c1, _c2, _c3 = self._feature(repo)
         bad = tmp_path / "exists"
         bad.write_text("not a directory")
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_child(_child_ns(after=c1, name="later", worktree=str(bad)))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", worktree=str(bad)))
 
         graph = discover()
         assert graph.parent_of["later"] == "feature"
@@ -547,7 +522,7 @@ class TestSplitChild:
         assert "could not create worktree" in capsys.readouterr().err
 
     def test_child_reparents_only_direct_children(
-        self, repo: RepoHelper, monkeypatch, no_fzf
+        self, repo: RepoHelper, no_confirm, no_fzf
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
         repo.git("branch", "mid", c3)
@@ -560,15 +535,14 @@ class TestSplitChild:
         repo.set_parent("leaf", "mid")
         repo.checkout("feature")
 
-        monkeypatch.setattr("builtins.input", _no_prompt)
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         graph = discover()
         assert graph.parent_of["mid"] == "later"
         assert graph.parent_of["leaf"] == "mid"
 
     def test_child_reparented_child_worktree_survives(
-        self, repo: RepoHelper, monkeypatch, no_fzf, tmp_path
+        self, repo: RepoHelper, no_confirm, no_fzf, tmp_path
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
         repo.git("branch", "topic", c3)
@@ -579,38 +553,34 @@ class TestSplitChild:
         repo.checkout("feature")
         wt = repo.worktree("topic", str(tmp_path / "wt-topic"))
 
-        monkeypatch.setattr("builtins.input", _no_prompt)
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         assert discover().parent_of["topic"] == "later"
         assert wt.exists()
         assert repo.git("rev-parse", "topic") == topic_tip
 
-    def test_child_warns_when_pushed(self, repo: RepoHelper, monkeypatch, no_fzf, capsys) -> None:
+    def test_child_warns_when_pushed(self, repo: RepoHelper, no_confirm, no_fzf, capsys) -> None:
         c1, _c2, _c3 = self._feature(repo)
         repo.push("feature")
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         assert "pushed" in capsys.readouterr().err
         assert repo.git("rev-parse", "feature") == c1
 
     def test_child_no_warn_when_unpushed(
-        self, repo: RepoHelper, monkeypatch, no_fzf, capsys
+        self, repo: RepoHelper, no_confirm, no_fzf, capsys
     ) -> None:
         c1, _c2, _c3 = self._feature(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
-        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+        cmd_split_child(cli_args(yes=True, after=c1, name="later", no_worktree=True))
 
         assert "pushed" not in capsys.readouterr().err
 
-    def test_child_after_out_of_range(self, repo: RepoHelper, monkeypatch, no_fzf) -> None:
+    def test_child_after_out_of_range(self, repo: RepoHelper, no_confirm, no_fzf) -> None:
         _c1, _c2, c3 = self._feature(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
         with pytest.raises(TreeError):
-            cmd_split_child(_child_ns(after="main", name="later", no_worktree=True))
+            cmd_split_child(cli_args(yes=True, after="main", name="later", no_worktree=True))
         assert repo.git("rev-parse", "--verify", "refs/heads/later", check=False) == ""
         assert repo.git("rev-parse", "feature") == c3
 
@@ -622,9 +592,9 @@ class TestSplitChild:
         monkeypatch.setattr("builtins.input", lambda _: "")
         handler = cmd_split_parent if subcmd == "split-parent" else cmd_split_child
         ns = (
-            _parent_ns(after=c1, no_worktree=True)
+            cli_args(after=c1, no_worktree=True)
             if subcmd == "split-parent"
-            else _child_ns(after=c1, no_worktree=True)
+            else cli_args(yes=True, after=c1, no_worktree=True)
         )
         with pytest.raises(TreeError) as exc:
             handler(ns)
@@ -635,13 +605,12 @@ class TestSplitChild:
 
     @pytest.mark.parametrize("json_mode", [False, True])
     def test_child_dry_run_previews_without_mutating(
-        self, repo: RepoHelper, monkeypatch, no_fzf, capsys, tmp_path, json_mode: bool
+        self, repo: RepoHelper, no_confirm, no_fzf, capsys, tmp_path, json_mode: bool
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
         repo.push("feature")
         repo.git("branch", "topic", c3)
         repo.set_parent("topic", "feature")
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
         wt = tmp_path / "wt-later"
         argv = [
@@ -679,7 +648,7 @@ class TestSplitChild:
         assert not wt.exists()
 
     def test_child_dry_run_preserves_index_bytes(
-        self, repo: RepoHelper, monkeypatch, no_fzf
+        self, repo: RepoHelper, no_confirm, no_fzf
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
         tracked = repo.work / "f1.txt"
@@ -687,7 +656,6 @@ class TestSplitChild:
         os.utime(tracked, (stat.st_atime + 10, stat.st_mtime + 10))
         index_path = Path(repo.git("rev-parse", "--git-path", "index"))
         before = index_path.read_bytes()
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
         main(["split-child", "--after", c1, "--name", "later", "--no-worktree", "--dry-run"])
 
@@ -711,7 +679,7 @@ class TestSplitChild:
         monkeypatch.setattr("builtins.input", edit_during_prompt)
 
         with pytest.raises(TreeError, match="uncommitted changes") as exc:
-            cmd_split_child(_child_ns(after=c1, name="later", dry_run=True, yes=False))
+            cmd_split_child(cli_args(after=c1, name="later", dry_run=True, yes=False))
 
         assert exc.value.code == 4
         assert "Rewinding" not in capsys.readouterr().err
@@ -753,10 +721,9 @@ class TestSplitChild:
             assert repo.git("rev-parse", "--verify", "refs/heads/heads/topic/sub") != ""
 
     def test_child_dry_run_and_real_run_match_on_identical_invocations(
-        self, repo: RepoHelper, monkeypatch, no_fzf, capsys
+        self, repo: RepoHelper, no_confirm, no_fzf, capsys
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
         missing_wt = ["split-child", "--after", c1, "--name", "later", "--json"]
         with pytest.raises(SystemExit) as dry_exc:
@@ -778,22 +745,21 @@ class TestSplitChild:
         assert dry_env == real_env == {"command": "split-child", "ok": True}
 
     def test_child_dry_run_still_validates_preconditions(
-        self, repo: RepoHelper, monkeypatch, no_fzf
+        self, repo: RepoHelper, no_confirm, no_fzf
     ) -> None:
         c1, _c2, c3 = self._feature(repo)
-        monkeypatch.setattr("builtins.input", _no_prompt)
 
         for bad_name in ("main", "bad..name", "-leading", "HEAD"):
             with pytest.raises(TreeError) as exc:
                 cmd_split_child(
-                    _child_ns(after=c1, name=bad_name, no_worktree=True, dry_run=True, yes=False)
+                    cli_args(after=c1, name=bad_name, no_worktree=True, dry_run=True, yes=False)
                 )
             assert exc.value.code == 4
 
         (repo.work / "f1.txt").write_text("dirty")
         with pytest.raises(TreeError) as exc:
             cmd_split_child(
-                _child_ns(after=c1, name="later", no_worktree=True, dry_run=True, yes=False)
+                cli_args(after=c1, name="later", no_worktree=True, dry_run=True, yes=False)
             )
         assert exc.value.code == 4
         assert repo.git("rev-parse", "feature") == c3

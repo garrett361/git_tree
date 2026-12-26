@@ -14,17 +14,6 @@ from git_tree.cli import _build_parser, main
 
 from .conftest import RepoHelper, cli_args
 
-
-def _prop_ns(**kw) -> argparse.Namespace:
-    return cli_args(
-        dry_run=kw.get("dry_run", False),
-        no_auto_rerere=kw.get("no_auto_rerere", False),
-        branch=kw.get("branch"),
-        yes=kw.get("yes", False),
-        no_input=kw.get("no_input", False),
-    )
-
-
 _FOREST_KEYS = {"command", "ok", "current", "roots", "cycles", "branches"}
 _BRANCH_KEYS = {
     "name",
@@ -349,7 +338,7 @@ class TestStreamingResults:
         repo.commit("shared.txt", "from main", "conflict with b, clean for a")
 
         with pytest.raises(ConflictError):
-            cmd_propagate(_prop_ns(yes=True))
+            cmd_propagate(cli_args(yes=True))
 
         err = capsys.readouterr().err
         assert "Results:" in err

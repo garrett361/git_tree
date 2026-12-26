@@ -9,9 +9,14 @@ ImportError rather than the offending edge), and it would miss deferred imports 
 from __future__ import annotations
 
 import ast
+import io
+import re
+import tokenize
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent.parent / "git_tree"
+TESTS = Path(__file__).resolve().parent
+_SUPPRESSION_RE = re.compile(r"\b(?:noqa|type:\s*ignore|ty:\s*ignore)\b", re.IGNORECASE)
 
 RANK = {
     "_errors": 0,
@@ -61,6 +66,24 @@ def _modules() -> dict[str, Path]:
     return {p.stem: p for p in sorted(PACKAGE.glob("*.py")) if p.name not in NOT_LAYERED}
 
 
+def _imports_from_source(source: str) -> set[str]:
+    """Return the sibling modules imported in `source`, by bare name."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            if node.level and node.module:
+                found.add(node.module.split(".")[0])
+            elif node.level or node.module == "git_tree":
+                found.update(alias.name for alias in node.names)
+            elif node.module and node.module.startswith("git_tree."):
+                found.add(node.module.split(".")[1])
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("git_tree."):
+                    found.add(alias.name.split(".")[1])
+    return found
+
+
 def _imports(path: Path) -> set[str]:
     """The sibling modules `path` imports, by bare name.
 
@@ -68,25 +91,68 @@ def _imports(path: Path) -> set[str]:
     back-edge, and counts imports under `if TYPE_CHECKING:` too: a type-only edge is still an edge
     for anyone reading the package, and still closes a cycle on paper.
     """
-    found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.ImportFrom):
-            if node.level and node.module:  # from ._x import y
-                found.add(node.module.split(".")[0])
-            elif node.module == "git_tree":  # from git_tree import _x
-                found.update(alias.name for alias in node.names)
-            elif node.module and node.module.startswith("git_tree."):  # from git_tree._x import y
-                found.add(node.module.split(".")[1])
-        elif isinstance(node, ast.Import):
-            for alias in node.names:  # import git_tree._x
-                if alias.name.startswith("git_tree."):
-                    found.add(alias.name.split(".")[1])
-    return found
+    return _imports_from_source(path.read_text())
 
 
 def _edges() -> list[tuple[str, str]]:
     """Every intra-package import as a `(source, target)` pair, in a stable order."""
     return [(src, dst) for src, path in _modules().items() for dst in sorted(_imports(path))]
+
+
+def _rank_violations(edges: list[tuple[str, str]]) -> list[str]:
+    """Return rank-order violations for `(source, target)` intra-package edges."""
+    violations: list[str] = []
+    for src, dst in edges:
+        if dst not in RANK:
+            violations.append(f"{src}(L{RANK[src]}) -> {dst}(no rank): unknown target")
+        elif RANK[dst] > RANK[src]:
+            violations.append(f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]}): back-edge")
+        elif RANK[dst] == RANK[src]:
+            violations.append(f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]}): same-rank")
+    return violations
+
+
+def _has_assert_never_default(node: ast.Match) -> bool:
+    """Return whether `node` ends with unguarded `case _: assert_never(<subject>)`."""
+    if not node.cases:
+        return False
+    last = node.cases[-1]
+    if last.guard is not None:
+        return False
+    if not (
+        isinstance(last.pattern, ast.MatchAs)
+        and last.pattern.pattern is None
+        and last.pattern.name is None
+    ):
+        return False
+    if len(last.body) != 1 or not isinstance(last.body[0], ast.Expr):
+        return False
+    call = last.body[0].value
+    if not isinstance(call, ast.Call) or len(call.args) != 1 or call.keywords:
+        return False
+    callee = call.func
+    is_assert_never = (isinstance(callee, ast.Name) and callee.id == "assert_never") or (
+        isinstance(callee, ast.Attribute) and callee.attr == "assert_never"
+    )
+    return is_assert_never and ast.dump(call.args[0]) == ast.dump(node.subject)
+
+
+def _match_violations(source: str, label: str = "<source>") -> list[str]:
+    """Return locations of `match` statements missing a final `case _: assert_never(subject)`."""
+    return [
+        f"{label}:{node.lineno}"
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Match) and not _has_assert_never_default(node)
+    ]
+
+
+def _suppression_violations(source: str, label: str = "<source>") -> list[str]:
+    """Return lint or type-checker suppression comments found in `source`."""
+    return [
+        f"{label}:{tok.start[0]}: {tok.string.strip()}"
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
+        if tok.type == tokenize.COMMENT and _SUPPRESSION_RE.search(tok.string)
+    ]
 
 
 def test_every_module_has_a_declared_rank() -> None:
@@ -104,19 +170,32 @@ def test_every_module_has_a_declared_rank() -> None:
 
 
 def test_imports_only_reach_strictly_lower_ranks() -> None:
-    violations = []
-    for src, dst in _edges():
-        if dst not in RANK:
-            violations.append(f"{src}(L{RANK[src]}) -> {dst}(no rank): unknown target")
-        elif RANK[dst] > RANK[src]:
-            violations.append(f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]}): back-edge")
-        elif RANK[dst] == RANK[src]:
-            violations.append(f"{src}(L{RANK[src]}) -> {dst}(L{RANK[dst]}): same-rank")
+    violations = _rank_violations(_edges())
     assert not violations, (
         "imports must go to a strictly lower rank: "
         + "; ".join(violations)
         + ". Move the shared code down a layer rather than adding the edge."
     )
+
+
+def test_rank_checker_rejects_same_rank_and_back_edge_imports() -> None:
+    same_rank = "from git_tree._guards import inspect_worktree_hazards\n"
+    same_rank_edges = [("_engine", dst) for dst in sorted(_imports_from_source(same_rank))]
+    assert _rank_violations(same_rank_edges) == ["_engine(L4) -> _guards(L4): same-rank"]
+
+    deferred_same_rank = (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from . import _git\n"
+    )
+    deferred_edges = [("_prompt", dst) for dst in sorted(_imports_from_source(deferred_same_rank))]
+    assert _rank_violations(deferred_edges) == ["_prompt(L1) -> _git(L1): same-rank"]
+
+    back_edge = "import git_tree._worktree\n"
+    back_edges = [("_git", dst) for dst in sorted(_imports_from_source(back_edge))]
+    assert _rank_violations(back_edges) == ["_git(L1) -> _worktree(L2): back-edge"]
+
+    lower_rank = "from git_tree._graph import discover\n"
+    lower_edges = [("_engine", dst) for dst in sorted(_imports_from_source(lower_rank))]
+    assert _rank_violations(lower_edges) == []
 
 
 def test_nothing_imports_the_cli_surface() -> None:
@@ -213,3 +292,73 @@ def test_package_init_imports_only_command_modules() -> None:
         f"git_tree/__init__.py should import exactly the command modules. "
         f"Missing: {sorted(expected - imported)}. Unexpected: {sorted(imported - expected)}."
     )
+
+
+def test_every_match_statement_is_exhaustive() -> None:
+    violations = [
+        v
+        for path in sorted(PACKAGE.rglob("*.py"))
+        for v in _match_violations(path.read_text(), label=path.name)
+    ]
+    assert not violations, (
+        "match statements must end with `case _: assert_never(<subject>)`: " + "; ".join(violations)
+    )
+
+
+def test_match_checker_rejects_non_exhaustive_match() -> None:
+    missing_default = "match x:\n    case 1:\n        pass\n"
+    assert _match_violations(missing_default, label="missing") == ["missing:1"]
+
+    non_assert_never = "match x:\n    case 1:\n        pass\n    case _:\n        pass\n"
+    assert _match_violations(non_assert_never, label="non_an") == ["non_an:1"]
+
+    wrong_subject = "match x:\n    case 1:\n        pass\n    case _:\n        assert_never(y)\n"
+    assert _match_violations(wrong_subject, label="wrong_subj") == ["wrong_subj:1"]
+
+    guarded_default = (
+        "match x:\n    case 1:\n        pass\n    case _ if flag:\n        assert_never(x)\n"
+    )
+    assert _match_violations(guarded_default, label="guarded") == ["guarded:1"]
+
+    binding_default = (
+        "match x:\n    case 1:\n        pass\n    case other:\n        assert_never(other)\n"
+    )
+    assert _match_violations(binding_default, label="binding") == ["binding:1"]
+
+    valid = "match x:\n    case 1:\n        pass\n    case _:\n        assert_never(x)\n"
+    assert _match_violations(valid) == []
+
+    valid_qualified = (
+        "match obj.kind:\n    case 1:\n        pass\n    case _:\n"
+        "        typing.assert_never(obj.kind)\n"
+    )
+    assert _match_violations(valid_qualified) == []
+
+
+def test_no_lint_or_type_suppressions() -> None:
+    root = PACKAGE.parent
+    paths = sorted(PACKAGE.rglob("*.py")) + sorted(TESTS.rglob("*.py"))
+    violations = [
+        v
+        for path in paths
+        for v in _suppression_violations(path.read_text(), label=str(path.relative_to(root)))
+    ]
+    assert not violations, (
+        "lint and type-checker suppression comments are disallowed: " + "; ".join(violations)
+    )
+
+
+def test_suppression_checker_rejects_noqa_and_type_ignores() -> None:
+    for comment in (
+        "x = 1  # noqa\n",
+        "x = 1  # noqa: F401\n",
+        "# ruff: noqa\n",
+        "x = 1  # type: ignore\n",
+        "x = 1  # type: ignore[arg-type]\n",
+        "x = 1  # ty: ignore\n",
+        "x = 1  # ty: ignore[invalid-argument-type]\n",
+    ):
+        assert _suppression_violations(comment), f"expected violation for {comment!r}"
+
+    safe = '# regular comment\ns1 = "# noqa: F401"\ns2 = "# type: ignore"\ns3 = "# ty: ignore"\n'
+    assert _suppression_violations(safe) == []

@@ -48,15 +48,17 @@ The parser in `cli.py` is the single source of truth: those three edits wire dis
 
 ## Structure
 
-`tests/test_repo_structure.py` parses every `git_tree/*.py` file with `ast` (including imports inside function bodies and under `if TYPE_CHECKING:`) and enforces:
+`tests/test_repo_structure.py` parses every `git_tree/*.py` file with `ast` (including imports inside function bodies and under `if TYPE_CHECKING:`) and tokenizes `git_tree/` and `tests/` to enforce:
 
 - Every layered module on disk has a rank in `RANK`, and `RANK` contains no vanished modules.
-- Every intra-package import targets a strictly lower rank (no same-rank edges).
+- Every intra-package import targets a strictly lower rank (no same-rank edges or back-edges).
 - Nothing imports `cli` except `__main__.py`, which sits with `__init__.py` in `NOT_LAYERED`.
 - No `_cmd_*` module imports another `_cmd_*` module.
 - `__init__.py` imports exactly the `_cmd_*` subcommand modules (excluding `_cmd_tree`, the parser's no-subcommand default), every subcommand module registers in `_registry.COMMANDS`, and every subparser dispatches to its own `cmd_<name>` handler (`completions` and `manpage` set no `func`).
+- Every `match` statement in `git_tree/` ends with an unguarded `case _:` whose body calls `assert_never` on the match subject.
+- No `# noqa`, `# type: ignore`, or `# ty: ignore` suppression comment appears in `git_tree/` or `tests/`.
 
-`ty` type-checks `git_tree/`, enforcing `ErrorKind` closure on `TreeError.kind` so invalid tags fail at check time rather than reaching consumers.
+The rank, exhaustive-match, and suppression checkers are each self-tested in `tests/test_repo_structure.py` against planted in-memory violations. `ty` type-checks `git_tree/`, enforcing `ErrorKind` closure on `TreeError.kind` so invalid tags fail at check time rather than reaching consumers.
 
 ## Tests
 

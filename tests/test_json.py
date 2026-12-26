@@ -75,9 +75,9 @@ class TestErrorEnvelope:
         obj = json.loads(capsys.readouterr().out)
         assert obj["ok"] is False and obj["error"]["kind"] == "input_required"
 
-    def test_confirmation_required(self, repo: RepoHelper, capsys, tmp_path) -> None:
+    def test_confirmation_required(self, repo: RepoHelper, no_confirm, capsys, tmp_path) -> None:
         repo.branch("feat", parent="main")
-        repo.worktree("feat", str(tmp_path / "wt-feat"))
+        wt = repo.worktree("feat", str(tmp_path / "wt-feat"))
         with pytest.raises(SystemExit) as exc:
             main(["remove", "feat", "--json"])
         assert exc.value.code == 4
@@ -85,6 +85,19 @@ class TestErrorEnvelope:
         assert err["kind"] == "confirmation_required"
         assert "remedy" not in err  # the agent already knows its own command
         assert err["message"] == "Confirmation required. Pass -y/--yes."
+        assert wt.exists()
+
+    def test_json_without_yes_refuses_detach_instead_of_prompting(
+        self, repo: RepoHelper, no_confirm, capsys
+    ) -> None:
+        repo.branch("feat", parent="main")
+        with pytest.raises(SystemExit) as exc:
+            main(["detach", "feat", "--json"])
+        assert exc.value.code == 4
+        obj = json.loads(capsys.readouterr().out)
+        assert obj["ok"] is False
+        assert obj["error"]["kind"] == "confirmation_required"
+        assert repo.git("config", "branch.feat.tree-parent-branch") == "main"
 
     @pytest.mark.parametrize("suffix", [b"\rname", b"\xff"])
     def test_conflict_and_unfinished_replay_preserve_paths(

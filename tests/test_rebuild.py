@@ -18,10 +18,6 @@ from git_tree.cli import main
 from .conftest import RepoHelper, add_submodule, allow_file_protocol, cli_args, stopped_rebase
 
 
-def _ns(branch: str, force: bool = False) -> object:
-    return cli_args(branch=branch, yes=True, force=force)
-
-
 @pytest.mark.parametrize("separator", ["\u2028", "\r"])
 def test_rebuild_and_remove_preserve_worktree_path(
     repo: RepoHelper, tmp_path, separator: str
@@ -34,13 +30,13 @@ def test_rebuild_and_remove_preserve_worktree_path(
     wt = repo.worktree("feat", f"twin{separator}tail")
     assert discover().worktree_of["feat"] == wt
 
-    cmd_rebuild(_ns("feat"))
+    cmd_rebuild(cli_args(branch="feat", yes=True))
     assert (wt / "init.txt").read_text() == "init"
     assert sentinel.read_text() == "unrelated"
 
     shutil.rmtree(wt)
     with pytest.raises(TreeError) as exc:
-        cmd_rebuild(_ns("feat"))
+        cmd_rebuild(cli_args(branch="feat", yes=True))
     add = exc.value.message.split("\n")[-1]
     assert shlex.split(add) == ["git", "worktree", "add", str(wt), "feat"]
 
@@ -62,7 +58,7 @@ class TestRebuildMidRebase:
     def test_refuses_and_leaves_the_rebase_intact(self, repo: RepoHelper, tmp_path) -> None:
         wt = stopped_rebase(repo, tmp_path)
         with pytest.raises(TreeError) as exc:
-            cmd_rebuild(_ns("A"))
+            cmd_rebuild(cli_args(branch="A", yes=True))
 
         assert exc.value.code == 4
         # Pin the gate that fired: cmd_rebuild has eight code-4 raises, so the code alone would
@@ -93,7 +89,7 @@ class TestRebuildMidRebase:
 
     def test_force_discards_it(self, repo: RepoHelper, tmp_path) -> None:
         wt = stopped_rebase(repo, tmp_path)
-        cmd_rebuild(_ns("A", force=True))
+        cmd_rebuild(cli_args(branch="A", yes=True, force=True))
 
         assert not _has_active_rebase(wt)
         # A rebuild that deleted the directory and never repopulated it would also satisfy the
@@ -142,7 +138,7 @@ class TestRebuildDirtGate:
         assert repo.git("status", "--porcelain", cwd=wt) == ""  # invisible to a bare status
 
         with pytest.raises(TreeError) as exc:
-            cmd_rebuild(_ns("child"))
+            cmd_rebuild(cli_args(branch="child", yes=True))
         assert exc.value.code == 4
         assert "Pass --force to rebuild anyway" in exc.value.message  # the dirt gate, not another
         assert (wt / "sub" / "readme.txt").read_text() == "PRECIOUS UNCOMMITTED WORK"
@@ -157,7 +153,7 @@ class TestRebuildDirtGate:
         assert repo.git("status", "--porcelain", cwd=wt) == ""
 
         with pytest.raises(TreeError) as exc:
-            cmd_rebuild(_ns("child"))
+            cmd_rebuild(cli_args(branch="child", yes=True))
         assert exc.value.code == 4
         assert "Pass --force to rebuild anyway" in exc.value.message  # the dirt gate, not another
         assert (wt / "sub" / "notes.txt").read_text() == "NOTES"
@@ -213,7 +209,7 @@ class TestRebuildDryRun:
 
     @pytest.mark.parametrize("json_mode", [False, True])
     def test_dry_run_changes_nothing_and_matches_real_preview(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys, json_mode: bool
+        self, repo: RepoHelper, tmp_path, no_confirm, capsys, json_mode: bool
     ) -> None:
         repo.commit(".gitignore", ".env\n", "ignore .env")
         repo.branch("feat", parent="main")
@@ -224,7 +220,6 @@ class TestRebuildDryRun:
 
         before = self._snapshot(repo, [repo.work, wt])
         ino_before = wt.stat().st_ino
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
 
         extra = ["--json"] if json_mode else []
         main(["rebuild", "feat", "--dry-run", *extra])
@@ -253,7 +248,7 @@ class TestRebuildDryRun:
         assert repo.git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt) == "feat"
 
     def test_dry_run_preserves_submodule_index_and_previews_init_step(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo: RepoHelper, tmp_path, monkeypatch, no_confirm, capsys
     ) -> None:
         allow_file_protocol(monkeypatch)
         add_submodule(repo, "sub", tmp_path)
@@ -264,7 +259,6 @@ class TestRebuildDryRun:
         self._bump_mtime(wt / "sub" / "readme.txt")
 
         before = self._snapshot(repo, [repo.work, wt, wt / "sub"])
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
 
         main(["rebuild", "child", "--dry-run", "-y"])
         dry = capsys.readouterr()
@@ -279,7 +273,7 @@ class TestRebuildDryRun:
         assert (wt / "sub" / ".git").exists()
 
     def test_force_dry_run_warns_without_deleting_locked_dirty_worktree(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo: RepoHelper, tmp_path, no_confirm, capsys
     ) -> None:
         repo.branch("feat", parent="main")
         wt = repo.worktree("feat", str(tmp_path / "wt-feat"))
@@ -288,7 +282,6 @@ class TestRebuildDryRun:
         self._bump_mtime(wt / "init.txt")
 
         before = self._snapshot(repo, [repo.work, wt])
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
 
         main(["rebuild", "feat", "--force", "--dry-run"])
         dry = capsys.readouterr()
@@ -308,14 +301,13 @@ class TestRebuildDryRun:
         assert (wt / "init.txt").read_text() == "init"
 
     def test_force_dry_run_warns_for_mid_rebase_and_typed_hazards(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+        self, repo: RepoHelper, tmp_path, no_confirm, capsys
     ) -> None:
         wt = stopped_rebase(repo, tmp_path)
         (wt / "scratch.txt").write_text("unsaved")
         (wt / ".gitmodules").write_text('[submodule "x"]\npath = a\n[submodule "x"]\npath = b\n')
 
         before = self._snapshot(repo, [repo.work, wt])
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
 
         main(["rebuild", "A", "--force", "--dry-run"])
         dry = capsys.readouterr()

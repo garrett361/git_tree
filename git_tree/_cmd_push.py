@@ -195,7 +195,7 @@ def cmd_push(args: argparse.Namespace) -> dict:
 
     if args.dry_run:
         return {"branches": to_push, "skipped": skipped}
-    if not _proceed(args, "Proceed?"):
+    if not _proceed("Proceed?", yes=args.yes, no_input=args.no_input):
         return {"branches": [], "skipped": []}
 
     results: list[tuple[str, str]] = []

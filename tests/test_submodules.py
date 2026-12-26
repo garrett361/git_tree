@@ -38,9 +38,6 @@ from .conftest import (
 
 
 class TestRebuild:
-    def _ns(self, branch: str | None = None, yes: bool = True, force: bool = False):
-        return cli_args(branch=branch, yes=yes, force=force)
-
     def test_rebuild_recreates_worktree(
         self, repo_with_submodule: RepoHelper, tmp_path, capsys
     ) -> None:
@@ -50,7 +47,7 @@ class TestRebuild:
 
         corrupt_submodule(wt, "mysub")
 
-        cmd_rebuild(self._ns("child", force=True))
+        cmd_rebuild(cli_args(branch="child", yes=True, force=True))
         assert wt.exists()
         assert (wt / "mysub" / ".git").exists()
         captured = capsys.readouterr()
@@ -59,13 +56,13 @@ class TestRebuild:
 
     def test_rebuild_rejects_non_tree_branch(self, repo: RepoHelper) -> None:
         with pytest.raises(TreeError) as exc:
-            cmd_rebuild(self._ns("main"))
+            cmd_rebuild(cli_args(branch="main", yes=True))
         assert "only acts on tree-branches" in exc.value.message
 
     def test_rebuild_rejects_no_worktree(self, repo: RepoHelper) -> None:
         repo.branch("orphan", parent="main")
         with pytest.raises(TreeError) as exc:
-            cmd_rebuild(self._ns("orphan"))
+            cmd_rebuild(cli_args(branch="orphan", yes=True))
         assert "has no worktree" in exc.value.message
 
     def test_rebuild_refuses_dirty_without_force(self, repo: RepoHelper, tmp_path) -> None:
@@ -74,10 +71,10 @@ class TestRebuild:
         repo.dirty(cwd=wt)
 
         with pytest.raises(TreeError) as exc:
-            cmd_rebuild(self._ns("child", force=False))
+            cmd_rebuild(cli_args(branch="child", yes=True, force=False))
         assert "Uncommitted changes" in exc.value.message
 
-        cmd_rebuild(self._ns("child", force=True))
+        cmd_rebuild(cli_args(branch="child", yes=True, force=True))
         assert wt.exists()
         assert not (wt / "dirty.txt").exists()
 
@@ -85,7 +82,7 @@ class TestRebuild:
         repo.branch("child", parent="main")
         repo.worktree("child", str(tmp_path / "wt-child"))
 
-        cmd_rebuild(self._ns("child"))
+        cmd_rebuild(cli_args(branch="child", yes=True))
         graph = discover()
         assert graph.parent_of["child"] == "main"
         captured = capsys.readouterr()
@@ -104,7 +101,7 @@ class TestRebuild:
         shutil.rmtree(wt)
 
         with pytest.raises(TreeError) as exc:
-            cmd_rebuild(self._ns("child"))
+            cmd_rebuild(cli_args(branch="child", yes=True))
         assert exc.value.code == 4
         assert "git worktree prune" in exc.value.message
         command = exc.value.message.splitlines()[-1]
@@ -122,15 +119,12 @@ class TestRemoveSubmodule:
         assert (wt / "mysub" / ".git").exists()  # submodule initialized in the child worktree
         return wt
 
-    def _ns(self, force: bool = False):
-        return cli_args(branch="child", yes=True, force=force)
-
     def test_removes_clean_submodule_worktree(
         self, repo_with_submodule: RepoHelper, tmp_path
     ) -> None:
         wt = self._child_with_submodule(repo_with_submodule, tmp_path)
 
-        cmd_remove(self._ns())
+        cmd_remove(cli_args(branch="child", yes=True))
 
         assert not wt.exists()  # the bug: pre-fix git refused and this raised
         assert repo_with_submodule.git(
@@ -145,7 +139,7 @@ class TestRemoveSubmodule:
         (wt / "mysub" / "dirty.txt").write_text("uncommitted submodule work")
 
         with pytest.raises(TreeError) as exc:
-            cmd_remove(self._ns(force=False))
+            cmd_remove(cli_args(branch="child", yes=True, force=False))
         assert exc.value.code == 4
         assert "Uncommitted changes" in exc.value.message
         assert wt.exists()
@@ -160,7 +154,9 @@ class TestRemoveSubmodule:
         (wt / "mysub" / "dirty.txt").write_text("uncommitted")
 
         with pytest.raises(TreeError) as exc:
-            cmd_remove(self._ns(force=False))  # --ignore-submodules=none overrides the config
+            cmd_remove(
+                cli_args(branch="child", yes=True, force=False)
+            )  # --ignore-submodules=none overrides the config
         assert exc.value.code == 4
         assert wt.exists()
 
@@ -193,7 +189,7 @@ class TestRemoveSubmodule:
         (wt / "mysub" / "deep" / "dirty.txt").write_text("uncommitted deep work")
 
         with pytest.raises(TreeError) as exc:
-            cmd_remove(self._ns(force=False))
+            cmd_remove(cli_args(branch="child", yes=True, force=False))
         assert exc.value.code == 4
         assert wt.exists()
 
@@ -203,7 +199,7 @@ class TestRemoveSubmodule:
         wt = self._child_with_submodule(repo_with_submodule, tmp_path)
         (wt / "mysub" / "dirty.txt").write_text("uncommitted")
 
-        cmd_remove(self._ns(force=True))
+        cmd_remove(cli_args(branch="child", yes=True, force=True))
 
         assert not wt.exists()
         captured = capsys.readouterr()
@@ -228,7 +224,7 @@ class TestRemoveSubmodule:
         monkeypatch.chdir(wt)
 
         with pytest.raises(TreeError) as exc:
-            cmd_remove(self._ns())
+            cmd_remove(cli_args(branch="child", yes=True))
         assert exc.value.code == 4
         assert "inside a worktree being removed" in exc.value.message
         assert wt.exists()

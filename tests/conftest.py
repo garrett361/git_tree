@@ -49,7 +49,10 @@ def cli_args(**overrides: object) -> argparse.Namespace:
     """A complete git-tree args namespace, every flag at its parser default, for calling `cmd_*`
     handlers directly. Built by walking the real parser, so it stays in sync with the command
     surface and production code never needs `getattr` fallbacks to tolerate partial fixtures."""
-    return argparse.Namespace(**{**_cli_arg_defaults(), **overrides})
+    values = {**_cli_arg_defaults(), **overrides}
+    if values.get("json"):
+        values["no_input"] = True
+    return argparse.Namespace(**values)
 
 
 def _git(*args: str, cwd: Path, check: bool = True, env: dict[str, str] | None = None) -> str:
@@ -348,6 +351,16 @@ def repo_with_submodule(
     allow_file_protocol(monkeypatch)
     monkeypatch.chdir(helper.work)
     return helper
+
+
+@pytest.fixture
+def no_confirm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if stdin is read for confirmation or prompting."""
+
+    def _refuse(*_args: object, **_kwargs: object) -> str:
+        raise AssertionError("interactive prompt should not be consulted")
+
+    monkeypatch.setattr("builtins.input", _refuse)
 
 
 @pytest.fixture

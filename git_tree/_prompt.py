@@ -4,12 +4,8 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
-
-if TYPE_CHECKING:
-    import argparse
 
 
 def _prompt(message: str) -> str | None:
@@ -28,15 +24,9 @@ def confirm(message: str) -> bool:
     return response is not None and response.lower() in ("y", "yes")
 
 
-def _no_input(args: argparse.Namespace) -> bool:
-    """True if the tool must never prompt. `--json` (agent mode) implies this: an
-    interactive prompt would deadlock an agent that isn't feeding stdin."""
-    return args.no_input or args.json
-
-
-def _require_input(args: argparse.Namespace, what: str, flag: str) -> None:
+def _require_input(what: str, flag: str, *, no_input: bool) -> None:
     """In --no-input mode, refuse to prompt for `what`, naming the `flag` that supplies it."""
-    if _no_input(args):
+    if no_input:
         raise TreeError(
             f"{what.capitalize()} required under --no-input. Pass {flag}.",
             code=4,
@@ -44,11 +34,11 @@ def _require_input(args: argparse.Namespace, what: str, flag: str) -> None:
         )
 
 
-def _proceed(args: argparse.Namespace, message: str) -> bool:
+def _proceed(message: str, *, yes: bool, no_input: bool) -> bool:
     """True if the user opted in via --yes or an interactive y/N confirmation."""
-    if args.yes:
+    if yes:
         return True
-    if _no_input(args):
+    if no_input:
         raise TreeError(
             "Confirmation required. Pass -y/--yes.", code=4, kind=ErrorKind.CONFIRMATION_REQUIRED
         )

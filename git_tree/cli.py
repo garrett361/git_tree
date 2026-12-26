@@ -256,6 +256,8 @@ def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
         args.extra = unknown
 
     agent = args.json
+    if agent:
+        args.no_input = True
     _set_color_disabled(agent)
     try:
         if args.all and args.command is not None:

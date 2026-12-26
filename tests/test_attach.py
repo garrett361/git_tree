@@ -16,15 +16,11 @@ from git_tree.cli import main
 from .conftest import FZF_SELECT, RepoHelper, _git, cli_args
 
 
-def _ns(**kwargs) -> object:
-    return cli_args(**kwargs)
-
-
 class TestAttach:
     def test_sets_tree_parent(self, repo: RepoHelper) -> None:
         repo.git("branch", "feature")
         repo.checkout("feature")
-        cmd_attach(_ns(parent="main"))
+        cmd_attach(cli_args(parent="main"))
         graph = discover()
         assert graph.parent_of["feature"] == "main"
 
@@ -35,7 +31,7 @@ class TestAttach:
         repo.branch(sibling)
         repo.git("checkout", "-q", branch)
 
-        cmd_attach(_ns(parent="main"))
+        cmd_attach(cli_args(parent="main"))
 
         assert repo.git("config", f"branch.{branch}.tree-parent-branch") == "main"
         assert repo.git("config", f"branch.{branch}.tree-fork-commit") == repo.head
@@ -47,7 +43,7 @@ class TestAttach:
         repo.git("branch", "other")
         repo.set_parent("feature", "main")
         repo.checkout("feature")
-        cmd_attach(_ns(parent="other"))
+        cmd_attach(cli_args(parent="other"))
         graph = discover()
         assert graph.parent_of["feature"] == "other"
 
@@ -58,14 +54,14 @@ class TestAttach:
         repo.branch("mid", parent="base")
         repo.git("branch", "feature")
         repo.checkout("feature")
-        cmd_attach(_ns(parent="mid"))
+        cmd_attach(cli_args(parent="mid"))
         assert discover().parent_of["feature"] == "mid"
 
     def test_self_attach_raises_and_writes_no_config(self, repo: RepoHelper) -> None:
         repo.git("branch", "feature")
         repo.checkout("feature")
         with pytest.raises(TreeError):
-            cmd_attach(_ns(parent="feature"))
+            cmd_attach(cli_args(parent="feature"))
         result = subprocess.run(
             ["git", "config", "branch.feature.tree-parent-branch"],
             cwd=repo.work,
@@ -82,22 +78,19 @@ class TestAttach:
         repo.branch("b", parent="a")
         repo.checkout("a")
         with pytest.raises(TreeError):
-            cmd_attach(_ns(parent="b"))
+            cmd_attach(cli_args(parent="b"))
         assert discover().parent_of["a"] == "main"
 
-    def test_invalid_parents_raise_before_side_effects(self, repo: RepoHelper, monkeypatch) -> None:
+    def test_invalid_parents_raise_before_side_effects(self, repo: RepoHelper, no_confirm) -> None:
         # A tree-parent must be a local branch: discover() drops any other edge and reports the
         # child as orphaned, so each of these must be refused with nothing written.
         repo.git("tag", "v1")
         repo.git("branch", "feature")
         repo.checkout("feature")
 
-        # input must never be consulted — the parent is given, so nothing may prompt.
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
-
         for bad in ("v1", "origin/main", "no-such-branch"):
             with pytest.raises(TreeError) as exc:
-                cmd_attach(_ns(parent=bad))
+                cmd_attach(cli_args(parent=bad))
             assert exc.value.code == 4
             assert "is not a local branch" in exc.value.message
             assert "feature" not in discover().parent_of
@@ -114,7 +107,7 @@ class TestAttach:
 
         repo.checkout("orphan")
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="main"))
+            cmd_attach(cli_args(parent="main"))
 
         assert "No common history" in exc.value.message
 
@@ -134,7 +127,7 @@ class TestAttach:
 
         repo.checkout("orphan")
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="main"))
+            cmd_attach(cli_args(parent="main"))
 
         assert "No common history" in exc.value.message
 
@@ -161,7 +154,7 @@ class TestAttachForkCommit:
         assert repo.git("merge-base", "main", "b") != m1  # merge-base has drifted below it
 
         monkeypatch.chdir(wt_b)  # attach acts on the current branch
-        cmd_attach(_ns(parent="main"))
+        cmd_attach(cli_args(parent="main"))
 
         assert repo.git("config", "--get", "branch.b.tree-fork-commit") == m1
         assert f"(kept fork {m1[:9]})" in capsys.readouterr().err
@@ -183,7 +176,7 @@ class TestAttachForkCommit:
         repo.git("rebase", "main", cwd=wt_b)
 
         monkeypatch.chdir(wt_b)
-        cmd_attach(_ns(parent="main"))
+        cmd_attach(cli_args(parent="main"))
 
         assert repo.git("config", "--get", "branch.b.tree-fork-commit") == repo.head
 
@@ -204,7 +197,7 @@ class TestAttachForkCommit:
         repo.git("merge", "--no-edit", "main", cwd=wt_b)
 
         monkeypatch.chdir(wt_b)
-        cmd_attach(_ns(parent="main"))
+        cmd_attach(cli_args(parent="main"))
 
         assert repo.git("config", "--get", "branch.b.tree-fork-commit") == p1
 
@@ -219,7 +212,7 @@ class TestAttachForkCommit:
         repo.set_parent("b", "main")
         repo.git("config", "branch.b.tree-fork-commit", main_tip)
 
-        cmd_attach(_ns(parent="a"))
+        cmd_attach(cli_args(parent="a"))
 
         assert repo.git("config", "--get", "branch.b.tree-fork-commit") == a_tip
 
@@ -235,7 +228,7 @@ class TestAttachForkCommit:
         repo.commit("m.txt", "m", "M")  # main moves on, so b no longer descends from it
 
         monkeypatch.chdir(repo.worktree("b", str(tmp_path / "wt-b")))
-        cmd_attach(_ns(parent="main", fork=b1[:9]))
+        cmd_attach(cli_args(parent="main", fork=b1[:9]))
 
         assert repo.git("config", "--get", "branch.b.tree-fork-commit") == b1
         assert "does not appear to descend" not in capsys.readouterr().err
@@ -251,7 +244,7 @@ class TestAttachForkCommit:
 
         monkeypatch.chdir(repo.worktree("b", str(tmp_path / "wt-b")))
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="main", fork=off_line))
+            cmd_attach(cli_args(parent="main", fork=off_line))
 
         assert exc.value.code == 4
         assert repo.git("config", "--get", "branch.b.tree-parent-branch", check=False) == ""
@@ -277,12 +270,12 @@ class TestAttachNamedBranch:
 
         repo.commit("m2.txt", "m2", "M2")
 
-        cmd_attach(_ns(parent="main", branch="a"))
+        cmd_attach(cli_args(parent="main", branch="a"))
         parent_remote = repo.git("config", "branch.a.tree-parent-branch")
         fork_remote = repo.git("config", "branch.a.tree-fork-commit")
 
         monkeypatch.chdir(wt_b)
-        cmd_attach(_ns(parent="main"))
+        cmd_attach(cli_args(parent="main"))
         parent_local = repo.git("config", "branch.b.tree-parent-branch")
         fork_local = repo.git("config", "branch.b.tree-fork-commit")
 
@@ -295,7 +288,7 @@ class TestAttachNamedBranch:
         repo.git("branch", "no-wt")
         repo.git("checkout", "--detach")
 
-        cmd_attach(_ns(parent="main", branch="no-wt"))
+        cmd_attach(cli_args(parent="main", branch="no-wt"))
 
         assert discover().parent_of["no-wt"] == "main"
         assert repo.git("config", "branch.no-wt.tree-fork-commit") == repo.git("rev-parse", "main")
@@ -311,7 +304,7 @@ class TestAttachNamedBranch:
 
         wt = tmp_path / "wt-feature"
         repo.git("worktree", "add", str(wt), "feature")
-        cmd_attach(_ns(parent="main", branch="feature"))
+        cmd_attach(cli_args(parent="main", branch="feature"))
 
         assert discover().parent_of["feature"] == "main"
         assert "does not appear to descend" in capsys.readouterr().err
@@ -336,11 +329,11 @@ class TestAttachNamedBranch:
         repo.git("commit", "-m", "B2", cwd=wt_b)
 
         repo.git("commit", "--amend", "-m", "M1 rewritten")
-        cmd_attach(_ns(parent="main", branch="b"))
+        cmd_attach(cli_args(parent="main", branch="b"))
         assert repo.git("config", "branch.b.tree-fork-commit") == m1
         assert f"(kept fork {m1[:9]})" in capsys.readouterr().err
 
-        cmd_attach(_ns(parent="main", branch="b", fork=b1[:9]))
+        cmd_attach(cli_args(parent="main", branch="b", fork=b1[:9]))
         assert repo.git("config", "branch.b.tree-fork-commit") == b1
         assert "does not appear to descend" not in capsys.readouterr().err
 
@@ -348,7 +341,7 @@ class TestAttachNamedBranch:
         repo.git("tag", "v1")
         for bad in ("v1", "origin/main", "no-such-branch"):
             with pytest.raises(TreeError) as exc:
-                cmd_attach(_ns(parent="main", branch=bad))
+                cmd_attach(cli_args(parent="main", branch=bad))
             assert exc.value.code == 4
             assert "No such branch" in exc.value.message
             assert (
@@ -358,10 +351,10 @@ class TestAttachNamedBranch:
         repo.branch("a", parent="main")
         repo.branch("b", parent="a")
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="a", branch="a"))
+            cmd_attach(cli_args(parent="a", branch="a"))
         assert exc.value.code == 4
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="b", branch="a"))
+            cmd_attach(cli_args(parent="b", branch="a"))
         assert exc.value.code == 4
         assert discover().parent_of["a"] == "main"
 
@@ -377,7 +370,7 @@ class TestAttachNamedBranch:
         repo.git("worktree", "remove", str(orphan_wt))
 
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="main", branch="orphan"))
+            cmd_attach(cli_args(parent="main", branch="orphan"))
         assert exc.value.code == 4
         assert "No common history" in exc.value.message
         assert "orphan" not in discover().parent_of
@@ -401,20 +394,20 @@ class TestAttachNamedBranch:
         repo.git("tag", "feature", side_tip)
 
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="main", branch="feature", fork=side_tip))
+            cmd_attach(cli_args(parent="main", branch="feature", fork=side_tip))
         assert exc.value.code == 4
         assert repo.git("config", "--get", "branch.feature.tree-parent-branch", check=False) == ""
         assert repo.git("config", "--get", "branch.feature.tree-fork-commit", check=False) == ""
 
-        cmd_attach(_ns(parent="main", branch="feature"))
+        cmd_attach(cli_args(parent="main", branch="feature"))
         assert repo.git("config", "branch.feature.tree-parent-branch") == "main"
         assert repo.git("config", "branch.feature.tree-fork-commit") == m1
 
         repo.git("commit", "--amend", "-m", "M1 rewritten")
-        cmd_attach(_ns(parent="main", branch="feature"))
+        cmd_attach(cli_args(parent="main", branch="feature"))
         assert repo.git("config", "branch.feature.tree-fork-commit") == m1
 
-        cmd_attach(_ns(parent="main", branch="feature", fork=f1))
+        cmd_attach(cli_args(parent="main", branch="feature", fork=f1))
         assert repo.git("config", "branch.feature.tree-fork-commit") == f1
 
     def test_picker_uses_exact_names_and_branch_fork(self, repo: RepoHelper, monkeypatch) -> None:
@@ -426,7 +419,7 @@ class TestAttachNamedBranch:
         repo.git("tag", "topic", base)
         monkeypatch.setattr(FZF_SELECT, lambda items, **kwargs: items)
 
-        cmd_attach(_ns())
+        cmd_attach(cli_args())
 
         assert repo.git("config", "branch.topic.tree-parent-branch") == "main"
         assert repo.git("config", "branch.topic.tree-fork-commit") == tip
@@ -440,11 +433,11 @@ class TestAttachNamedBranch:
         repo.checkout("main")
         repo.git("tag", "base", base_old)
 
-        cmd_attach(_ns(parent="base", branch="feature"))
+        cmd_attach(cli_args(parent="base", branch="feature"))
         assert repo.git("config", "branch.feature.tree-parent-branch") == "base"
         assert repo.git("config", "branch.feature.tree-fork-commit") == b1
 
-        cmd_attach(_ns(parent="base", branch="feature", fork="base"))
+        cmd_attach(cli_args(parent="base", branch="feature", fork="base"))
         assert repo.git("config", "branch.feature.tree-fork-commit") == b1
 
     def test_legacy_heads_prefixed_config_works_for_forest_and_implicit_attach(
@@ -479,15 +472,15 @@ class TestAttachNamedBranch:
         assert by["leaf"]["parent"] == "stable"
         assert by["leaf"]["fork_commit"] == s1
 
-        cmd_attach(_ns(parent="main"))
+        cmd_attach(cli_args(parent="main"))
         assert repo.git("config", "branch.heads/stable.tree-parent-branch") == "main"
         assert repo.git("config", "branch.heads/stable.tree-fork-commit") == m1
 
-        cmd_attach(_ns(parent="main", fork=s1))
+        cmd_attach(cli_args(parent="main", fork=s1))
         assert repo.git("config", "branch.heads/stable.tree-fork-commit") == s1
 
         with pytest.raises(TreeError) as exc:
-            cmd_attach(_ns(parent="main", fork=side_tip))
+            cmd_attach(cli_args(parent="main", fork=side_tip))
         assert exc.value.code == 4
 
 
@@ -505,18 +498,14 @@ class TestDetach:
         repo.branch("feature", parent="main")
         repo.checkout("feature")
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_detach(_ns())
+        cmd_detach(cli_args())
         assert self._branch_config(repo, "feature").returncode != 0
 
-    def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch) -> None:
+    def test_yes_skips_confirmation(self, repo: RepoHelper, no_confirm) -> None:
         repo.branch("feature", parent="main")
         repo.checkout("main")
 
-        def _no_confirm(_message: str) -> bool:
-            raise AssertionError("confirm should not be consulted with --yes")
-
-        monkeypatch.setattr("builtins.input", _no_confirm)
-        cmd_detach(_ns(branch="feature", yes=True))
+        cmd_detach(cli_args(branch="feature", yes=True))
 
         assert self._branch_config(repo, "feature").returncode != 0
 
@@ -524,7 +513,7 @@ class TestDetach:
         repo.branch("feature", parent="main")
         repo.checkout("feature")
         monkeypatch.setattr("builtins.input", lambda _: "n")
-        cmd_detach(_ns())
+        cmd_detach(cli_args())
         # Config untouched: still attached to main.
         result = self._branch_config(repo, "feature")
         assert result.returncode == 0
@@ -541,7 +530,7 @@ class TestDetach:
         repo.checkout("mid")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_detach(_ns())
+        cmd_detach(cli_args())
 
         # Forest actually split: mid is now a root carrying leaf; main keeps topic.
         graph = discover()
@@ -567,7 +556,7 @@ class TestDetach:
         repo.set_parent("b", "a")  # a <-> b cycle
         monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        cmd_detach(_ns(branch="a"))
+        cmd_detach(cli_args(branch="a"))
 
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -584,7 +573,7 @@ class TestDetach:
         repo.checkout("orphan")
 
         with pytest.raises(TreeError) as exc:
-            cmd_detach(_ns())
+            cmd_detach(cli_args())
         assert exc.value.code == 5
 
 
@@ -636,7 +625,7 @@ class TestDetachDryRun:
 
     @pytest.mark.parametrize("json_mode", [False, True])
     def test_dry_run_changes_nothing_and_matches_real_preview(
-        self, repo: RepoHelper, tmp_path, monkeypatch, capsys, json_mode: bool
+        self, repo: RepoHelper, tmp_path, no_confirm, capsys, json_mode: bool
     ) -> None:
         repo.git("config", "branch.main.remote", "origin")
         repo.branch("topic", parent="main")
@@ -649,7 +638,6 @@ class TestDetachDryRun:
         self._bump_mtime(wt_leaf / "init.txt")
 
         before = self._snapshot(repo, [repo.work, wt_mid, wt_leaf])
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
 
         extra = ["--json"] if json_mode else []
         main(["detach", "mid", "--dry-run", *extra])
@@ -675,12 +663,11 @@ class TestDetachDryRun:
         assert repo.git("config", "--get", "branch.mid.remote") == "origin"
 
     def test_dry_run_overrides_yes_on_leaf_branch(
-        self, repo: RepoHelper, monkeypatch, capsys
+        self, repo: RepoHelper, no_confirm, capsys
     ) -> None:
         repo.branch("leaf", parent="main")
         self._bump_mtime(repo.work / "init.txt")
         before = self._snapshot(repo, [repo.work])
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
 
         main(["detach", "leaf", "--dry-run", "-y"])
         dry = capsys.readouterr()
@@ -695,14 +682,13 @@ class TestDetachDryRun:
         assert "leaf" not in discover().parent_of
 
     def test_dry_run_matches_real_on_cyclic_config(
-        self, repo: RepoHelper, monkeypatch, capsys
+        self, repo: RepoHelper, no_confirm, capsys
     ) -> None:
         repo.git("branch", "a")
         repo.git("branch", "b")
         repo.set_parent("a", "b")
         repo.set_parent("b", "a")
         before = self._snapshot(repo, [repo.work])
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
 
         main(["detach", "a", "--dry-run"])
         dry = capsys.readouterr()

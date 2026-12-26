@@ -114,7 +114,7 @@ def cmd_propagate(args: argparse.Namespace) -> dict:
 
     if args.dry_run:
         return {"branches": descendants}
-    if not _proceed(args, "Proceed?"):
+    if not _proceed("Proceed?", yes=args.yes, no_input=args.no_input):
         return {"branches": []}
 
     print(file=sys.stderr)

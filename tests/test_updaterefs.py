@@ -1,18 +1,10 @@
 from __future__ import annotations
 
-import argparse
-
 import pytest
 
 from git_tree._cmd_propagate import cmd_propagate
 
 from .conftest import RepoHelper, cli_args
-
-
-def _ns(**kw: object) -> argparse.Namespace:
-    base: dict[str, object] = dict(dry_run=False, no_auto_rerere=False, branch=None, yes=True)
-    base.update(kw)
-    return cli_args(**base)
 
 
 def test_git_tree_rebase_does_not_move_unrelated_branch(
@@ -39,6 +31,6 @@ def test_git_tree_rebase_does_not_move_unrelated_branch(
     repo.commit("m2.txt", "m2", "advance main")
 
     monkeypatch.setattr("builtins.input", lambda _: "y")
-    cmd_propagate(_ns())
+    cmd_propagate(cli_args(yes=True))
 
     assert repo.git("rev-parse", "bookmark") == a1, "git tree rebase silently moved 'bookmark'"

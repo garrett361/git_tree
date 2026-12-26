@@ -114,7 +114,7 @@ def prepare_split(args: argparse.Namespace, *, select_header: Callable[[str], st
     if args.after:
         commit_hash = _resolve_split_point(args.after, old_fork)
     else:
-        _require_input(args, "split commit", "--after COMMIT")
+        _require_input("split commit", "--after COMMIT", no_input=args.no_input)
         picked = _select_one(commits, prompt="Split after> ", header=select_header(branch))
         commit_hash = git("rev-parse", picked.split()[0])
 
@@ -146,7 +146,7 @@ def prompt_branch_name(args: argparse.Namespace, prompt_label: str) -> str:
     """Return `--name` or prompt interactively, validating the branch name up front."""
     name = args.name
     if not name:
-        _require_input(args, "new branch name", "--name")
+        _require_input("new branch name", "--name", no_input=args.no_input)
         name = _prompt(prompt_label)
     _validate_branch_name(name or "")
     assert name is not None
@@ -159,7 +159,11 @@ def worktree_choice(args: argparse.Namespace, name: str) -> str:
         return args.worktree
     if args.no_worktree:
         return ""
-    _require_input(args, "worktree choice", "--worktree PATH or --no-worktree")
+    _require_input(
+        "worktree choice",
+        "--worktree PATH or --no-worktree",
+        no_input=args.no_input,
+    )
     reply = _prompt(f"Create worktree for '{name}'? [path / N]: ") or ""
     return "" if reply.lower() == "n" else reply
 

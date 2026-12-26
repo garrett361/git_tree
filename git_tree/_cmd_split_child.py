@@ -142,9 +142,10 @@ def cmd_split_child(args: argparse.Namespace) -> None:
         return
 
     if not _proceed(
-        args,
         f"Rewind '{target.branch}' to the split commit (git reset --hard) and move its "
         f"{moved_count} later commit(s) onto '{new_name}'?",
+        yes=args.yes,
+        no_input=args.no_input,
     ):
         return
 

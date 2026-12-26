@@ -75,7 +75,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
 
     target = args.branch
     if target is None:
-        _require_input(args, "branch to rebuild", "the branch argument")
+        _require_input("branch to rebuild", "the branch argument", no_input=args.no_input)
         candidates = sorted(
             b for b in graph.parent_of if (info := graph.branches.get(b)) and info.worktree
         )
@@ -163,7 +163,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     print(file=sys.stderr)
     if args.dry_run:
         return
-    if not _proceed(args, "Proceed?"):
+    if not _proceed("Proceed?", yes=args.yes, no_input=args.no_input):
         return
 
     if not force:

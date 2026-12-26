@@ -64,7 +64,7 @@ def cmd_attach(args: argparse.Namespace) -> None:
     parent: str | None = args.parent
 
     if not parent:
-        _require_input(args, "parent branch", "the parent argument")
+        _require_input("parent branch", "the parent argument", no_input=args.no_input)
         candidates = [b for b in all_branch_names() if b != branch]
         if not candidates:
             raise TreeError("No other branches available.", code=4)

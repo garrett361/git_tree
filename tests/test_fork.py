@@ -29,12 +29,6 @@ from git_tree.cli import main
 from .conftest import RepoHelper, cli_args
 
 
-def _ns(
-    *, dry_run: bool = False, no_auto_rerere: bool = False, branch: str | None = None
-) -> object:
-    return cli_args(dry_run=dry_run, no_auto_rerere=no_auto_rerere, branch=branch)
-
-
 def _commit_in(repo: RepoHelper, wt, filename: str, content: str, message: str) -> None:
     (wt / filename).write_text(content)
     repo.git("add", filename, cwd=wt)
@@ -64,7 +58,7 @@ class TestConflictResume:
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(ConflictError):
-            cmd_propagate(_ns(branch="main"))
+            cmd_propagate(cli_args(branch="main"))
 
         # Resolve b's conflict by hand and finish its rebase, as a user would.
         (wt_b / "shared.txt").write_text("resolved")
@@ -72,7 +66,7 @@ class TestConflictResume:
         repo.git("rebase", "--continue", cwd=wt_b)
 
         # Re-run: must continue cleanly into c.
-        cmd_propagate(_ns(branch="main"))
+        cmd_propagate(cli_args(branch="main"))
 
         assert repo.git("show", "c:shared.txt") == "resolved"
         assert repo.git("config", "branch.c.tree-fork-commit") == repo.git("rev-parse", "b")
@@ -118,7 +112,7 @@ class TestSplitAfterRewrite:
         assert graph.parent_of["B"] == "A"
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_propagate(_ns(branch="E"))
+        cmd_propagate(cli_args(branch="E"))
 
         # B carries exactly its own commit on top of the rewritten A.
         assert repo.git("rev-list", "--count", "A..B") == "1"
@@ -162,7 +156,7 @@ class TestPullRebaseIntoParent:
         repo.git("rebase", "--continue", cwd=wt_a)
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_propagate(_ns(branch="A"))
+        cmd_propagate(cli_args(branch="A"))
 
         assert repo.git("rev-list", "--count", "A..B") == "1"
         assert old_a2 not in repo.git("rev-list", "B")
@@ -203,7 +197,7 @@ class TestCascadeModifiedMiddle:
         repo.git("reset", "--hard", b_original, cwd=wt_b)
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_propagate(_ns(branch="main"))
+        cmd_propagate(cli_args(branch="main"))
 
         assert repo.git("show", "c:shared.txt") == "resolved"
         c_log = repo.log_oneline("c")
@@ -256,7 +250,7 @@ class TestForkCommitLifecycle:
         main_tip = repo.git("rev-parse", "main")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_propagate(_ns(branch="main"))
+        cmd_propagate(cli_args(branch="main"))
 
         assert repo.git("config", "branch.b.tree-fork-commit") == main_tip
 
@@ -341,7 +335,7 @@ class TestCleanCascade:
         repo.commit("m2.txt", "m2", "advance main")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_propagate(_ns(branch="main"))
+        cmd_propagate(cli_args(branch="main"))
 
         assert len(repo.log_oneline("b")) == 3
         assert len(repo.log_oneline("c")) == 4

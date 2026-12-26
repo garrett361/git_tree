@@ -231,7 +231,7 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     print(file=sys.stderr)
     if args.dry_run:
         return {"branches": affected}
-    if not _proceed(args, "Proceed?"):
+    if not _proceed("Proceed?", yes=args.yes, no_input=args.no_input):
         return {"branches": []}
 
     auto_rerere = not args.no_auto_rerere

@@ -60,7 +60,7 @@ def cmd_detach(args: argparse.Namespace) -> None:
 
     if args.dry_run:
         return
-    if not _proceed(args, "Proceed?"):
+    if not _proceed("Proceed?", yes=args.yes, no_input=args.no_input):
         return
 
     # A tree's remote is anchored on its root, so `branch` needs one when it becomes a root of

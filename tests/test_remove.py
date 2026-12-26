@@ -16,16 +16,8 @@ from git_tree.cli import main
 from .conftest import FZF_SELECT, RepoHelper, cli_args, stopped_rebase
 
 
-def _ns(branch: str | None = None, yes: bool = False) -> object:
-    return cli_args(branch=branch, yes=yes)
-
-
 def _branch_exists(repo: RepoHelper, name: str) -> bool:
     return repo.git("rev-parse", "--verify", "--quiet", name, check=False) != ""
-
-
-def _no_confirm(_message: str) -> bool:
-    raise AssertionError("confirm should not be consulted with --yes")
 
 
 class TestRemove:
@@ -72,15 +64,14 @@ class TestRemove:
         assert repo.git("worktree", "list", "--porcelain") == worktrees
         assert discover().parent_of == {"A": "main", "B": "A", "C": "B"}
 
-    def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
+    def test_yes_skips_confirmation(self, repo: RepoHelper, no_confirm, tmp_path) -> None:
         repo.branch("A", parent="main")
         wt = repo.worktree("A", str(tmp_path / "wt-A"))
         (wt / "a.txt").write_text("a")
         repo.git("add", "a.txt", cwd=wt)
         repo.git("commit", "-m", "a work", cwd=wt)
 
-        monkeypatch.setattr("builtins.input", _no_confirm)
-        cmd_remove(_ns("A", yes=True))
+        cmd_remove(cli_args(branch="A", yes=True))
 
         assert not wt.exists()
         assert "A" not in discover().parent_of
@@ -96,7 +87,7 @@ class TestRemove:
         a_sha = repo.git("rev-parse", "A")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_remove(_ns("A"))
+        cmd_remove(cli_args(branch="A"))
 
         # Worktree gone...
         assert "wt-A" not in repo.git("worktree", "list", "--porcelain")
@@ -120,7 +111,7 @@ class TestRemove:
         repo.worktree("B", str(tmp_path / "wt-B"))
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_remove(_ns("A"))
+        cmd_remove(cli_args(branch="A"))
 
         # Both worktrees gone, both branches kept, both unregistered.
         worktrees = repo.git("worktree", "list", "--porcelain")
@@ -148,7 +139,7 @@ class TestRemove:
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns("A"))
+            cmd_remove(cli_args(branch="A"))
 
         assert "Uncommitted changes" in exc.value.message
         assert "B" in exc.value.message
@@ -165,7 +156,7 @@ class TestRemove:
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns("A"))
+            cmd_remove(cli_args(branch="A"))
         assert "Uncommitted changes" in exc.value.message
         assert wt.exists()
         assert "A" in discover().parent_of
@@ -177,7 +168,7 @@ class TestRemove:
         wt_b = repo.worktree("B", str(tmp_path / "wt-B"))
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_remove(_ns("A"))
+        cmd_remove(cli_args(branch="A"))
 
         assert wt_b.exists()
         assert "wt-B" in repo.git("worktree", "list", "--porcelain")
@@ -187,7 +178,7 @@ class TestRemove:
         repo.branch("A", parent="main")  # registered, but no worktree
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_remove(_ns("A"))
+        cmd_remove(cli_args(branch="A"))
 
         assert _branch_exists(repo, "A")  # branch kept
         assert "A" not in discover().parent_of  # unregistered
@@ -195,7 +186,7 @@ class TestRemove:
     def test_refuses_to_remove_a_root(self, repo: RepoHelper) -> None:
         repo.branch("A", parent="main")  # main is a root
         with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns("main"))
+            cmd_remove(cli_args(branch="main"))
         assert "not a removable tree-branch" in exc.value.message
         assert "A" in discover().parent_of  # nothing changed
 
@@ -207,7 +198,7 @@ class TestRemove:
         monkeypatch.chdir(wt)  # standing on A
 
         with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns("A"))
+            cmd_remove(cli_args(branch="A"))
         assert "the branch you're on" in exc.value.message
         assert wt.exists()
 
@@ -218,7 +209,7 @@ class TestRemove:
         wt = repo.worktree("A", str(tmp_path / "wt-A"))
 
         monkeypatch.setattr("builtins.input", lambda _: "n")
-        cmd_remove(_ns("A"))
+        cmd_remove(cli_args(branch="A"))
 
         assert wt.exists()
         assert "wt-A" in repo.git("worktree", "list", "--porcelain")
@@ -241,7 +232,7 @@ class TestRemove:
 
         monkeypatch.setattr(FZF_SELECT, fake_fzf)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_remove(_ns())  # no branch arg
+        cmd_remove(cli_args())  # no branch arg
 
         assert captured["items"] == ["B"]  # A (current) excluded
         assert "B" not in discover().parent_of
@@ -249,7 +240,7 @@ class TestRemove:
 
     def test_no_arg_with_no_worktrees_errors(self, repo: RepoHelper) -> None:
         with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns())  # only main, no tree-branch worktrees
+            cmd_remove(cli_args())  # only main, no tree-branch worktrees
         assert "No tree-branch worktrees available" in exc.value.message
 
     def test_no_arg_cancel_removes_nothing(self, repo: RepoHelper, pick_fzf, tmp_path) -> None:
@@ -258,7 +249,7 @@ class TestRemove:
         pick_fzf()  # cancelled
 
         with pytest.raises(TreeError):
-            cmd_remove(_ns())
+            cmd_remove(cli_args())
         assert "A" in discover().parent_of  # nothing removed
 
 
@@ -275,7 +266,7 @@ class TestRemoveMidRebase:
     def test_refuses_and_leaves_the_rebase_intact(self, repo: RepoHelper, tmp_path) -> None:
         wt = stopped_rebase(repo, tmp_path)
         with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns(branch="A", yes=True))
+            cmd_remove(cli_args(branch="A", yes=True))
 
         assert exc.value.code == 4
         # The word "rebase" alone also appears in the dirt gate's `git rebase --abort` advice,
@@ -527,7 +518,7 @@ class TestRemoveUntrackedConfig:
         assert repo.git("status", "--porcelain", cwd=wt) == ""  # hidden from a bare status
 
         with pytest.raises(TreeError) as exc:
-            cmd_remove(_ns(branch="A", yes=True))
+            cmd_remove(cli_args(branch="A", yes=True))
         assert exc.value.code == 4
         assert (wt / "notes.txt").read_text() == "UNTRACKED WORK"
 

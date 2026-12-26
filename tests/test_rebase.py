@@ -12,24 +12,6 @@ from git_tree._worktree import _has_active_rebase
 from .conftest import RepoHelper, cli_args
 
 
-def _ns(
-    target: str, yes: bool = False, branch: str | None = None, no_descendants: bool = False
-) -> object:
-    return cli_args(
-        command="rebase",
-        target=target,
-        branch=branch,
-        dry_run=False,
-        no_auto_rerere=False,
-        no_descendants=no_descendants,
-        yes=yes,
-    )
-
-
-def _no_confirm(_message: str) -> bool:
-    raise AssertionError("confirm should not be consulted with --yes")
-
-
 class TestRebase:
     def test_rebases_onto_branch_even_with_same_named_tags(self, repo: RepoHelper, capsys) -> None:
         repo.branch("topic", parent="main")
@@ -41,14 +23,16 @@ class TestRebase:
         repo.git("tag", "topic", "main")
         repo.git("tag", "target", "main")
 
-        cmd_rebase(_ns(target="target", yes=True))
+        cmd_rebase(cli_args(target="target", yes=True))
 
         assert "'topic'  [1 commits]" in capsys.readouterr().err
         assert repo.git("rev-parse", "HEAD^") == tip
         assert repo.git("config", "branch.topic.tree-parent-branch") == "target"
         assert repo.git("config", "branch.topic.tree-fork-commit") == tip
 
-    def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
+    def test_yes_skips_confirmation(
+        self, repo: RepoHelper, monkeypatch, no_confirm, tmp_path
+    ) -> None:
         repo.branch("feature", parent="main")
         wt = repo.worktree("feature", str(tmp_path / "wt-feature"))
         repo.checkout("main")
@@ -58,8 +42,7 @@ class TestRebase:
         repo.git("commit", "-m", "feature commit", cwd=wt)
         monkeypatch.chdir(wt)
 
-        monkeypatch.setattr("builtins.input", _no_confirm)
-        cmd_rebase(_ns(target="main", yes=True))
+        cmd_rebase(cli_args(target="main", yes=True))
 
         log = repo.git("log", "--oneline", "feature")
         assert "advance main" in log
@@ -82,7 +65,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt_b)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="main"))
+        cmd_rebase(cli_args(target="main"))
 
         c_log = repo.git("log", "--oneline", "c")
         assert "new main commit" in c_log
@@ -112,7 +95,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt_c)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="main"))
+        cmd_rebase(cli_args(target="main"))
 
         log = repo.git("log", "--oneline", "child-branch")
         assert "child unique commit" in log
@@ -130,7 +113,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "n")
-        cmd_rebase(_ns(target="main"))
+        cmd_rebase(cli_args(target="main"))
 
         assert repo.git("rev-parse", "feature") == head_before
 
@@ -165,7 +148,7 @@ class TestRebase:
         monkeypatch.setattr("builtins.input", lambda _: "y")
 
         with pytest.raises(ConflictError):
-            cmd_rebase(_ns(target="main"))
+            cmd_rebase(cli_args(target="main"))
 
     def test_rebase_works_in_main_worktree(self, repo: RepoHelper, monkeypatch) -> None:
         """Branch checked out in main worktree (no secondary worktree) can be rebased."""
@@ -175,7 +158,7 @@ class TestRebase:
         repo.commit("f1.txt", "f1", "on feature")
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="main"))
+        cmd_rebase(cli_args(target="main"))
 
         log = repo.git("log", "--oneline", "feature")
         assert "on feature" in log
@@ -204,7 +187,7 @@ class TestRebase:
         # Propagate main into dev1 only, via rebase from dev1's worktree.
         monkeypatch.chdir(wt1)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="main"))
+        cmd_rebase(cli_args(target="main"))
 
         dev1_log = repo.git("log", "--oneline", "dev1")
         assert "new main commit" in dev1_log
@@ -234,7 +217,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt1)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="main", no_descendants=True))
+        cmd_rebase(cli_args(target="main", no_descendants=True))
 
         dev1_log = repo.git("log", "--oneline", "dev1")
         assert "new main commit" in dev1_log
@@ -262,7 +245,7 @@ class TestRebase:
         monkeypatch.chdir(wt1)
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(ConflictError) as exc:
-            cmd_rebase(_ns(target="main", no_descendants=True))
+            cmd_rebase(cli_args(target="main", no_descendants=True))
 
         assert exc.value.remedy == ["git", "tree", "continue", "dev1", "--no-descendants"]
 
@@ -289,13 +272,13 @@ class TestRebase:
 
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="new-base"))
+        cmd_rebase(cli_args(target="new-base"))
 
         log = repo.git("log", "--oneline", "feature")
         assert "first on feature" in log
         assert "second on feature" in log
 
-    def test_invalid_targets_raise_before_side_effects(self, repo: RepoHelper, monkeypatch) -> None:
+    def test_invalid_targets_raise_before_side_effects(self, repo: RepoHelper, no_confirm) -> None:
         # main <- a <- b. Each invalid target (own descendant, nonexistent, self) must be
         # rejected before the confirm prompt and before any rebase: a's tip and tree-parent
         # stay put after each attempt.
@@ -304,25 +287,22 @@ class TestRebase:
         repo.checkout("a")
         tip_before = repo.git("rev-parse", "a")
 
-        # input must never be consulted — the guard aborts before the confirm prompt.
-        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("reached confirm"))
-
         # Rebasing a onto its own descendant b would loop.
         with pytest.raises(TreeError):
-            cmd_rebase(_ns(target="b"))
+            cmd_rebase(cli_args(target="b"))
         assert repo.git("rev-parse", "a") == tip_before
         assert discover().parent_of["a"] == "main"
 
         # A typo'd / nonexistent target is rejected with a clear message.
         with pytest.raises(TreeError) as exc:
-            cmd_rebase(_ns(target="no-such-branch"))
+            cmd_rebase(cli_args(target="no-such-branch"))
         assert "is not a local branch" in exc.value.message
         assert repo.git("rev-parse", "a") == tip_before
         assert discover().parent_of["a"] == "main"
 
         # Rebasing a onto itself is rejected.
         with pytest.raises(TreeError):
-            cmd_rebase(_ns(target="a"))
+            cmd_rebase(cli_args(target="a"))
         assert repo.git("rev-parse", "a") == tip_before
         assert discover().parent_of["a"] == "main"
 
@@ -330,7 +310,7 @@ class TestRebase:
         # written edge would orphan `a` on the next discover().
         commit_sha = repo.git("rev-parse", "main")
         with pytest.raises(TreeError) as exc:
-            cmd_rebase(_ns(target=commit_sha))
+            cmd_rebase(cli_args(target=commit_sha))
         assert "is not a local branch" in exc.value.message
         assert discover().parent_of["a"] == "main"
 
@@ -352,7 +332,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="new-base"))
+        cmd_rebase(cli_args(target="new-base"))
 
         assert _root_remote(discover(), "a") == ("new-base", "origin")
         # The actual symptom of the bug: push could not resolve a remote. Now it can.
@@ -383,7 +363,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="main"))
+        cmd_rebase(cli_args(target="main"))
 
         assert discover().parent_of["child"] == "main"
         assert repo.git("config", "branch.main.remote") == "origin"
@@ -407,7 +387,7 @@ class TestRebase:
 
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_rebase(_ns(target="other"))
+        cmd_rebase(cli_args(target="other"))
 
         assert repo.git("config", "branch.other.remote") == "upstream"
         assert _root_remote(discover(), "feature") == ("other", "upstream")
@@ -436,7 +416,7 @@ class TestNamedBranch:
         repo.checkout("main")
         repo.commit("m2.txt", "m2", "new main commit")
 
-        cmd_rebase(_ns(target="main", branch="b", yes=True))  # cwd is main's worktree
+        cmd_rebase(cli_args(target="main", branch="b", yes=True))  # cwd is main's worktree
 
         c_log = repo.git("log", "--oneline", "c")
         assert "new main commit" in c_log
@@ -451,7 +431,7 @@ class TestNamedBranch:
         c_before = repo.git("rev-parse", "c")
 
         monkeypatch.chdir(wt_c)  # standing on c, but naming b
-        cmd_rebase(_ns(target="main", branch="b", yes=True))
+        cmd_rebase(cli_args(target="main", branch="b", yes=True))
 
         assert discover().parent_of["b"] == "main"
         assert discover().parent_of["c"] == "b"  # c's edge untouched
@@ -463,7 +443,7 @@ class TestNamedBranch:
         repo.commit("m2.txt", "m2", "new main commit")
         repo.git("checkout", "--detach")
 
-        cmd_rebase(_ns(target="main", branch="b", yes=True))
+        cmd_rebase(cli_args(target="main", branch="b", yes=True))
 
         assert "new main commit" in repo.git("log", "--oneline", "b")
 
@@ -493,7 +473,7 @@ class TestNamedBranch:
 
         monkeypatch.chdir(wt_B)
         with pytest.raises(ConflictError):
-            cmd_rebase(_ns(target="T", yes=True))
+            cmd_rebase(cli_args(target="T", yes=True))
         assert _has_active_rebase(wt_B)
 
         (wt_B / "shared.txt").write_text("resolved")
@@ -501,7 +481,7 @@ class TestNamedBranch:
 
         monkeypatch.chdir(repo.work)
         with pytest.raises(TreeError) as exc:
-            cmd_rebase(_ns(target="main", branch="B", yes=True))
+            cmd_rebase(cli_args(target="main", branch="B", yes=True))
 
         assert exc.value.code == 4
         assert "git tree continue B" in exc.value.message
@@ -528,7 +508,7 @@ class TestNamedBranch:
         assert _has_active_rebase(wt_B)
 
         with pytest.raises(TreeError) as exc:
-            cmd_rebase(_ns(target="main", branch="B", yes=True))
+            cmd_rebase(cli_args(target="main", branch="B", yes=True))
 
         assert exc.value.code == 4
         assert "git rebase --abort" in exc.value.message
@@ -536,14 +516,14 @@ class TestNamedBranch:
 
     def test_nonexistent_branch_is_named_as_such(self, repo: RepoHelper) -> None:
         with pytest.raises(TreeError) as exc:
-            cmd_rebase(_ns(target="main", branch="nope", yes=True))
+            cmd_rebase(cli_args(target="main", branch="nope", yes=True))
         assert exc.value.code == 4
         assert "No such branch" in exc.value.message
 
     def test_branch_outside_the_tree_exits_5(self, repo: RepoHelper) -> None:
         repo.git("branch", "loose", "main")  # a real branch, but no tree-parent
         with pytest.raises(TreeError) as exc:
-            cmd_rebase(_ns(target="main", branch="loose", yes=True))
+            cmd_rebase(cli_args(target="main", branch="loose", yes=True))
         assert exc.value.code == 5
 
     def test_mid_rebase_descendant_is_refused_before_anything_moves(
@@ -582,7 +562,7 @@ class TestNamedBranch:
         b_before = repo.git("rev-parse", "B")
 
         with pytest.raises(TreeError) as exc:
-            cmd_rebase(_ns(target="T", branch="B", yes=True))
+            cmd_rebase(cli_args(target="T", branch="B", yes=True))
 
         assert exc.value.code == 4
         assert "C" in exc.value.message
@@ -616,7 +596,7 @@ class TestRebaseStashAdvice:
         repo.git("commit", "-m", "b commit", cwd=wt_b)
         (wt_b / "x.txt").write_text("b dirty")  # uncommitted, collides on pop
 
-        cmd_rebase(_ns(target="T", branch="b", yes=True))
+        cmd_rebase(cli_args(target="T", branch="b", yes=True))
 
         err = capsys.readouterr().err
         assert "git stash pop" not in err
@@ -660,7 +640,7 @@ class TestRebaseResumeViaContinue:
 
         monkeypatch.chdir(wt_B)
         with pytest.raises(ConflictError) as exc:
-            cmd_rebase(_ns(target="T", yes=True))
+            cmd_rebase(cli_args(target="T", yes=True))
         assert _has_active_rebase(wt_B)
         assert exc.value.remedy == ["git", "tree", "continue", "B"]
 
@@ -702,7 +682,7 @@ class TestRebaseResumeViaContinue:
 
         monkeypatch.chdir(wt_B)
         with pytest.raises(ConflictError) as exc:
-            cmd_rebase(_ns(target="T", yes=True))
+            cmd_rebase(cli_args(target="T", yes=True))
         assert not _has_active_rebase(wt_B)  # B finished
         assert _has_active_rebase(wt_D)  # D is the stuck one
         assert exc.value.remedy == ["git", "tree", "continue", "B"]

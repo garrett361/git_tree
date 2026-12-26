@@ -12,14 +12,6 @@ from git_tree.cli import main
 from .conftest import RepoHelper, cli_args
 
 
-def _ns(dry_run: bool = False, yes: bool = False, branch: str | None = None) -> object:
-    return cli_args(dry_run=dry_run, yes=yes, branch=branch)
-
-
-def _no_confirm(_message: str) -> bool:
-    raise AssertionError("confirm should not be consulted with --yes")
-
-
 def _add_remote(repo: RepoHelper, name: str, tmp_path) -> object:
     """Create a second bare remote and register it; returns its path."""
     path = tmp_path / f"{name}.git"
@@ -37,7 +29,7 @@ class TestPush:
         repo.commit("local.txt", "local", "local-only commit on main")  # diverge locally
 
         with pytest.raises(TreeError) as exc:
-            cmd_push(_ns())
+            cmd_push(cli_args())
 
         assert "tree-branch" in exc.value.message
         after = repo.git("ls-remote", str(repo.origin), "refs/heads/main").split()[0]
@@ -52,7 +44,7 @@ class TestPush:
         repo.branch("b", parent="main")
         repo.worktree("b")
 
-        cmd_push(_ns(branch="b", yes=True))
+        cmd_push(cli_args(branch="b", yes=True))
 
         assert repo.git("rev-parse", "refs/heads/b", cwd=remote) == repo.head
         assert not repo.git("for-each-ref", cwd=sibling)
@@ -65,12 +57,12 @@ class TestPush:
         repo.git("tag", "topic", base)
         repo.git("tag", "origin/main")
 
-        assert cmd_push(_ns(dry_run=True)) == {"branches": ["main", "topic"], "skipped": []}
+        assert cmd_push(cli_args(dry_run=True)) == {"branches": ["main", "topic"], "skipped": []}
         preview = capsys.readouterr().err
         assert "'main'  [1 ahead]" in preview
         assert "'topic'  [0 ahead]" in preview
 
-        cmd_push(_ns(yes=True))
+        cmd_push(cli_args(yes=True))
         assert repo.git("rev-parse", "refs/heads/topic", cwd=repo.origin) == repo.head
         assert not repo.git("tag", cwd=repo.origin)
 
@@ -84,15 +76,17 @@ class TestPush:
         repo.git("config", "branch.leaf.tree-parent-branch", "stable")
 
         with pytest.raises(TreeError, match="no remote configured"):
-            cmd_push(_ns(dry_run=True))
+            cmd_push(cli_args(dry_run=True))
 
         repo.git("config", "branch.leaf.tree-parent-branch", "heads/stable")
 
-        assert cmd_push(_ns(yes=True)) == {"branches": ["stable", "leaf"], "skipped": []}
+        assert cmd_push(cli_args(yes=True)) == {"branches": ["stable", "leaf"], "skipped": []}
         assert repo.git("rev-parse", "refs/heads/stable", cwd=repo.origin) == repo.head
         assert not repo.git("tag", cwd=repo.origin)
 
-    def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
+    def test_yes_skips_confirmation(
+        self, repo: RepoHelper, monkeypatch, no_confirm, tmp_path
+    ) -> None:
         repo.branch("b", parent="main")
         wt_b = repo.worktree("b", str(tmp_path / "wt-b"))
         (wt_b / "b1.txt").write_text("b1")
@@ -100,8 +94,7 @@ class TestPush:
         repo.git("commit", "-m", "b commit", cwd=wt_b)
         monkeypatch.chdir(wt_b)
 
-        monkeypatch.setattr("builtins.input", _no_confirm)
-        cmd_push(_ns(yes=True))
+        cmd_push(cli_args(yes=True))
 
         assert "refs/heads/b" in repo.git("ls-remote", "--heads", str(repo.origin))
 
@@ -121,7 +114,7 @@ class TestPush:
 
         monkeypatch.chdir(wt_b)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_push(_ns())
+        cmd_push(cli_args())
 
         remote_branches = repo.git("ls-remote", "--heads", str(repo.origin))
         assert "refs/heads/b" in remote_branches
@@ -139,7 +132,7 @@ class TestPush:
 
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_push(_ns())
+        cmd_push(cli_args())
 
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -163,7 +156,7 @@ class TestPush:
 
         repo.checkout("base")
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_push(_ns())
+        cmd_push(cli_args())
 
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -191,7 +184,7 @@ class TestPush:
 
         monkeypatch.chdir(wt_b)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_push(_ns())
+        cmd_push(cli_args())
 
         assert "refs/heads/b" in repo.git("ls-remote", "--heads", str(upstream))
         assert "refs/heads/b" not in repo.git("ls-remote", "--heads", str(repo.origin))
@@ -202,7 +195,7 @@ class TestPush:
         repo.checkout("child")
 
         with pytest.raises(TreeError) as exc:
-            cmd_push(_ns())
+            cmd_push(cli_args())
 
         assert "Root tree-branch 'main' has no remote configured" in exc.value.message
 
@@ -216,7 +209,7 @@ class TestPush:
         repo.git("commit", "-m", "feature commit", cwd=wt)
 
         monkeypatch.chdir(wt)
-        cmd_push(_ns(dry_run=True))  # dry-run: prints the preview, no actual push
+        cmd_push(cli_args(dry_run=True))  # dry-run: prints the preview, no actual push
 
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -238,7 +231,7 @@ class TestPush:
 
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_push(_ns())
+        cmd_push(cli_args())
 
         remote_log = repo.git("log", "--oneline", "origin/feature")
         assert "second (will force)" in remote_log
@@ -270,7 +263,7 @@ class TestPush:
         monkeypatch.chdir(wt_a)
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(TreeError) as exc:
-            cmd_push(_ns())
+            cmd_push(cli_args())
         assert exc.value.code != 0  # a failed push must not exit 0
         assert exc.value.branches == ["a"]  # only the branch that actually failed
 
@@ -316,7 +309,7 @@ class TestPush:
 
         monkeypatch.chdir(wt_a)
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_push(_ns())
+        cmd_push(cli_args())
 
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -395,7 +388,7 @@ class TestPush:
         monkeypatch.chdir(wt)
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(TreeError) as exc:
-            cmd_push(_ns())
+            cmd_push(cli_args())
         assert exc.value.kind == "lease_rejected"  # the lease caught the clobber
 
         # The teammate commit must still be on origin (no clobber).
@@ -479,7 +472,7 @@ class TestPushBranchArgument:
         self._stack(repo, tmp_path)
         monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        cmd_push(_ns(branch="b"))  # from the root worktree, still on main
+        cmd_push(cli_args(branch="b"))  # from the root worktree, still on main
 
         remote_branches = repo.git("ls-remote", "--heads", str(repo.origin))
         assert "refs/heads/b" in remote_branches
@@ -495,7 +488,7 @@ class TestPushBranchArgument:
         repo.git("checkout", "-b", "solo")  # plain branch, no tree config
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
-        cmd_push(_ns(branch="b"))
+        cmd_push(cli_args(branch="b"))
 
         assert "refs/heads/b" in repo.git("ls-remote", "--heads", str(repo.origin))
 
@@ -504,7 +497,7 @@ class TestPushBranchArgument:
         before = repo.git("ls-remote", "--heads", str(repo.origin))
 
         with pytest.raises(TreeError) as exc:
-            cmd_push(_ns(branch="nope", yes=True))
+            cmd_push(cli_args(branch="nope", yes=True))
 
         assert exc.value.message == "No such branch: 'nope'."
         assert exc.value.code == 4
@@ -515,7 +508,7 @@ class TestPushBranchArgument:
         repo.git("branch", "solo")  # exists, but never registered in the tree
 
         with pytest.raises(TreeError) as exc:
-            cmd_push(_ns(branch="solo", yes=True))
+            cmd_push(cli_args(branch="solo", yes=True))
 
         assert exc.value.message == "Branch 'solo' is not a tree-branch."
         assert exc.value.code == 5

@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
+from typing import assert_never
 
 from git_tree._errors import TreeError
 from git_tree._git import (
@@ -233,6 +234,8 @@ def _foreign_rebase_phrase(reason: ForeignRebase, parent: str | None) -> str:
             return "its base cannot be read (a `git am` records none)"
         case ForeignRebase.UNRELATED_BASE:
             return f"its base is neither '{parent}' nor an ancestor of it"
+        case _:
+            assert_never(reason)
 
 
 def _foreign_rebase_abort_hint(cwd: Path) -> str:

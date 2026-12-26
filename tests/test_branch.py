@@ -15,16 +15,12 @@ from git_tree.cli import main
 from .conftest import RepoHelper, _git, cli_args
 
 
-def _ns(command: str = "branch", **kwargs: str) -> object:
-    return cli_args(command=command, **kwargs)
-
-
 class TestBranch:
     def test_creates_branch_with_parent_config(self, repo: RepoHelper, tmp_path) -> None:
         repo.git("tag", "main")
         repo.commit("parent")
         head_before = repo.head
-        cmd_branch(_ns(name="child", path=str(tmp_path / "wt-child")))
+        cmd_branch(cli_args(name="child", path=str(tmp_path / "wt-child")))
         graph = discover()
         assert graph.parent_of["child"] == "main"
         assert repo.git("rev-parse", "child") == head_before
@@ -37,7 +33,7 @@ class TestBranch:
         bad_path.write_text("not a directory")
 
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="child", path=str(bad_path)))
+            cmd_branch(cli_args(name="child", path=str(bad_path)))
 
         assert "Failed to create worktree" in exc.value.message
         assert "child" not in discover().parent_of
@@ -50,7 +46,7 @@ class TestBranchExisting:
         repo.git("branch", "feature")
         target = tmp_path / "wt-feature"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="feature", path=str(target)))
+            cmd_branch(cli_args(name="feature", path=str(target)))
 
         assert exc.value.code == 4
         assert exc.value.remedy is None
@@ -80,7 +76,7 @@ class TestBranchExisting:
         target = tmp_path / "wt-stable"
 
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="stable", path=str(target)))
+            cmd_branch(cli_args(name="stable", path=str(target)))
 
         assert exc.value.code == 4
         for command in re.findall(r"`([^`]+)`", exc.value.message):
@@ -98,7 +94,7 @@ class TestBranchExisting:
         repo.checkout("other")
         target = tmp_path / "Sam's café"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="base", path=str(target)))
+            cmd_branch(cli_args(name="base", path=str(target)))
 
         assert exc.value.code == 4
         assert exc.value.remedy is None
@@ -122,7 +118,7 @@ class TestBranchExisting:
         target = tmp_path / "second-base"
 
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="base", path=str(target)))
+            cmd_branch(cli_args(name="base", path=str(target)))
 
         assert exc.value.code == 4
         assert exc.value.remedy is None
@@ -160,7 +156,7 @@ class TestBranchExisting:
         repo.branch("childb", parent="rootb")
         target = tmp_path / "wt-rootb"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="rootb", path=str(target)))
+            cmd_branch(cli_args(name="rootb", path=str(target)))
         assert exc.value.code == 4
         assert exc.value.remedy is None
         assert "already in the tree" in exc.value.message
@@ -178,7 +174,7 @@ class TestBranchExisting:
     def test_self_branch_raises(self, repo: RepoHelper, tmp_path) -> None:
         target = tmp_path / "wt-main"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="main", path=str(target)))
+            cmd_branch(cli_args(name="main", path=str(target)))
         assert exc.value.code == 4
         assert str(repo.work) in exc.value.message
         assert re.findall(r"`([^`]+)`", exc.value.message) == []
@@ -192,7 +188,7 @@ class TestBranchExisting:
         wt_feature = repo.worktree("feature")
         target = tmp_path / "second-feature-wt"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="feature", path=str(target)))
+            cmd_branch(cli_args(name="feature", path=str(target)))
         assert exc.value.code == 4
         assert exc.value.remedy is None
         assert str(wt_feature) in exc.value.message
@@ -216,7 +212,7 @@ class TestBranchExisting:
 
         target = tmp_path / "wt-main"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="main", path=str(target)))
+            cmd_branch(cli_args(name="main", path=str(target)))
 
         assert exc.value.code == 4
         assert exc.value.remedy is None
@@ -244,7 +240,7 @@ class TestBranchExisting:
 
         target = tmp_path / "wt-orphan"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="orphan", path=str(target)))
+            cmd_branch(cli_args(name="orphan", path=str(target)))
 
         assert exc.value.code == 4
         assert exc.value.remedy is None
@@ -257,7 +253,7 @@ class TestBranchExisting:
 
     def test_tag_name_creates_new_branch(self, repo: RepoHelper, tmp_path) -> None:
         repo.git("tag", "v1")
-        cmd_branch(_ns(name="v1", path=str(tmp_path / "wt-v1")))
+        cmd_branch(cli_args(name="v1", path=str(tmp_path / "wt-v1")))
         assert repo.git("rev-parse", "refs/heads/v1") == repo.git("rev-parse", "main")
         assert repo.git("config", "branch.v1.tree-parent-branch") == "main"
 
@@ -272,7 +268,7 @@ class TestBranchParentFlag:
         repo.git("add", "o.txt", cwd=wt_other)
         repo.git("commit", "-m", "diverge on other", cwd=wt_other)
 
-        cmd_branch(_ns(name="child", path=str(tmp_path / "wt-child"), parent="other"))
+        cmd_branch(cli_args(name="child", path=str(tmp_path / "wt-child"), parent="other"))
         graph = discover()
         assert graph.parent_of["child"] == "other"
         assert repo.git("rev-parse", "child") == repo.git("rev-parse", "other")
@@ -280,7 +276,7 @@ class TestBranchParentFlag:
     def test_parent_flag_nonexistent_branch_raises(self, repo: RepoHelper, tmp_path) -> None:
         target = tmp_path / "wt-child"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="child", path=str(target), parent="nope"))
+            cmd_branch(cli_args(name="child", path=str(target), parent="nope"))
         assert "No such branch" in exc.value.message
         assert "child" not in discover().parent_of
         assert not target.exists()
@@ -289,7 +285,7 @@ class TestBranchParentFlag:
         repo.git("branch", "no-wt")  # exists, but never given a worktree
         target = tmp_path / "wt-child"
         with pytest.raises(TreeError) as exc:
-            cmd_branch(_ns(name="child", path=str(target), parent="no-wt"))
+            cmd_branch(cli_args(name="child", path=str(target), parent="no-wt"))
         assert "worktree" in exc.value.message
         assert "child" not in discover().parent_of
         assert not target.exists()
@@ -303,6 +299,6 @@ class TestBranchParentFlag:
         wt_other = repo.worktree("other")
         monkeypatch.chdir(wt_other)
 
-        cmd_branch(_ns(name="child", path=str(tmp_path / "wt-child"), parent="main"))
+        cmd_branch(cli_args(name="child", path=str(tmp_path / "wt-child"), parent="main"))
         assert discover().parent_of["child"] == "main"
         assert repo.git("rev-parse", "child") == repo.git("rev-parse", "main")

@@ -13,10 +13,6 @@ from git_tree._worktree import _stash_push_if_created
 from .conftest import RepoHelper, cli_args
 
 
-def _ns(*, branch: str | None = None) -> object:
-    return cli_args(dry_run=False, no_auto_rerere=False, branch=branch)
-
-
 def _commit_in(repo: RepoHelper, wt, filename: str, content: str, message: str) -> None:
     (wt / filename).write_text(content)
     repo.git("add", filename, cwd=wt)
@@ -64,7 +60,7 @@ class TestRebaseFailureReported:
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(TreeError):
-            cmd_propagate(_ns(branch="main"))
+            cmd_propagate(cli_args(branch="main"))
 
         # b was not actually moved onto main (the rebase was rejected).
         assert "advance main" not in repo.git("log", "--oneline", "b")
@@ -93,7 +89,7 @@ class TestRebaseFailureReported:
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(TreeError) as exc:
-            cmd_propagate(_ns(branch="main"))
+            cmd_propagate(cli_args(branch="main"))
 
         stash = repo.git("rev-parse", "refs/stash")
         assert stash  # the work is recoverable...
@@ -122,7 +118,7 @@ class TestStashAdviceOnConflict:
 
         monkeypatch.setattr("builtins.input", lambda _: "y")
         with pytest.raises(ConflictError) as exc:
-            cmd_propagate(_ns(branch="main"))
+            cmd_propagate(cli_args(branch="main"))
 
         stash = repo.git("rev-parse", "refs/stash")
         restore = exc.value.message.split("After resuming, run: ")[1]

@@ -13,21 +13,6 @@ from git_tree._graph import discover
 from .conftest import RepoHelper, cli_args
 
 
-def _rebase_ns(target: str, branch: str | None = None) -> object:
-    return cli_args(
-        command="rebase",
-        target=target,
-        branch=branch,
-        dry_run=False,
-        no_auto_rerere=False,
-        yes=True,
-    )
-
-
-def _remove_ns(branch: str) -> object:
-    return cli_args(branch=branch, yes=True)
-
-
 def _commit(repo: RepoHelper, wt: Path, filename: str, content: str, message: str) -> None:
     (wt / filename).write_text(content)
     repo.git("add", filename, cwd=wt)
@@ -78,7 +63,7 @@ class TestSquashMergeCleanup:
         # Protocol step 2: rebase each direct child of B onto main, naming the child so the
         # fan-out needs no directory changes. cwd stays main's worktree throughout.
         for child in ("C", "D"):
-            cmd_rebase(_rebase_ns("main", child))
+            cmd_rebase(cli_args(target="main", branch=child, yes=True))
 
         graph = discover()
         assert graph.parent_of["C"] == "main"
@@ -96,7 +81,7 @@ class TestSquashMergeCleanup:
 
         # Protocol step 4: B is now childless — remove it. Run from main (outside B's subtree).
         monkeypatch.chdir(repo.work)
-        cmd_remove(_remove_ns("B"))
+        cmd_remove(cli_args(branch="B", yes=True))
 
         after = discover()
         assert "B" not in after.parent_of  # unregistered from the tree
@@ -136,7 +121,7 @@ class TestSquashMergeCleanup:
         repo.commit("f_b1.txt", "b1 edited on main\n", "main edits b1's file")
 
         monkeypatch.chdir(wt_c)
-        cmd_rebase(_rebase_ns("main"))  # must not conflict/abort
+        cmd_rebase(cli_args(target="main", yes=True))  # must not conflict/abort
 
         log = repo.git("log", "--oneline", "C")
         assert "c1 commit" in log
@@ -178,7 +163,7 @@ class TestSquashMergeCleanup:
 
         monkeypatch.chdir(wt_c)
         with pytest.raises(ConflictError):
-            cmd_rebase(_rebase_ns("main"))
+            cmd_rebase(cli_args(target="main", yes=True))
 
         # Resolve and resume via the documented recovery path.
         (wt_c / "conflict.txt").write_text("resolved\n")
