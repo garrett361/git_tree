@@ -45,8 +45,7 @@ class TreeError(Exception):
 
 
 class ConflictError(TreeError):
-    """A resumable rebase conflict (exit 3). Carries the stuck branch, its worktree, and the
-    unmerged files so an agent can resolve and resume without parsing prose."""
+    """Resumable rebase conflict (exit 3) carrying branch, worktree, and conflicted files."""
 
     def __init__(
         self,

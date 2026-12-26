@@ -47,26 +47,23 @@ __ARMS__
 complete -F _git_tree git-tree
 """
 
-# Options inherited from the `common` parent or argparse's -h; completions skip them per-command.
-_UNIVERSAL_OPTS = {"-h", "--help", "--json", "--no-input"}
-# zsh completer function per `.completer` tag (set on the arg in _build_parser).
-_ZSH_COMPLETER = {"git_heads": "__git_heads", "directories": "_directories"}
+_COMPLETION_SKIPPED_OPTS = {"-h", "--help", "--json", "--no-input"}
+_ZSH_COMPLETER_FUNCS = {"git_heads": "__git_heads", "directories": "_directories"}
+_MANPAGE_COLUMNS = "80"
 
 
 def _completable_actions(subparser: argparse.ArgumentParser):
     """A subparser's (options, positionals), minus -h and shared --json/--no-input."""
     options, positionals = [], []
     for action in subparser._actions:
-        if any(opt in _UNIVERSAL_OPTS for opt in action.option_strings):
+        if any(opt in _COMPLETION_SKIPPED_OPTS for opt in action.option_strings):
             continue
         (options if action.option_strings else positionals).append(action)
     return options, positionals
 
 
 def _arg_label(action: argparse.Action) -> str:
-    """The zsh `:message:` label for an arg's value: its metavar if set, else its dest.
-
-    (metavar can be a tuple for multi-metavar args; none of ours are, so fall back to dest.)"""
+    """Return the zsh `:message:` label for an argument, preferring a string metavar over dest."""
     return action.metavar if isinstance(action.metavar, str) else action.dest
 
 
@@ -79,7 +76,7 @@ def _zsh_value(action: argparse.Action) -> str:
     """The zsh action after an arg's `:message:`: a completer, a literal choice set, or empty."""
     completer = getattr(action, "completer", None)
     if completer:
-        return _ZSH_COMPLETER[completer]
+        return _ZSH_COMPLETER_FUNCS[completer]
     if action.choices:
         return "(" + " ".join(action.choices) + ")"
     return ""
@@ -88,12 +85,15 @@ def _zsh_value(action: argparse.Action) -> str:
 def _zsh_spec(action: argparse.Action) -> str:
     """One zsh `_arguments` spec for an option (flag or value-taking) or a positional."""
     desc = _zsh_escape(action.help or "")
-    if not action.option_strings:  # positional
+    is_positional = not action.option_strings
+    if is_positional:
         return "':" + _arg_label(action) + ":" + _zsh_value(action) + "'"
     opts = action.option_strings
-    if action.nargs == 0:  # a flag
-        if len(opts) > 1:  # e.g. -y/--yes: mutually exclusive
-            return "'(" + " ".join(opts) + ")'{" + ",".join(opts) + "}'[" + desc + "]'"
+    is_flag = action.nargs == 0
+    if is_flag:
+        if len(opts) > 1:
+            exclusion_group = "(" + " ".join(opts) + ")"
+            return "'" + exclusion_group + "'{" + ",".join(opts) + "}'[" + desc + "]'"
         return "'" + opts[0] + "[" + desc + "]'"
     return "'" + opts[0] + "[" + desc + "]:" + _arg_label(action) + ":" + _zsh_value(action) + "'"
 
@@ -109,7 +109,7 @@ def _render_zsh(parser: argparse.ArgumentParser) -> str:
     for name, subparser in sub.choices.items():
         options, positionals = _completable_actions(subparser)
         if not options and not positionals:
-            continue  # nothing to complete (e.g. `log`): emit no case arm
+            continue
         specs = [_zsh_spec(a) for a in (*options, *positionals)]
         body = " \\\n                ".join(specs)
         arms.append(
@@ -124,8 +124,7 @@ def _render_zsh(parser: argparse.ArgumentParser) -> str:
 
 
 def _bash_value_lines(positionals: list[argparse.Action], indent: str) -> list[str]:
-    """Bash lines completing the first positional with a value completer/choices (bash can't switch
-    on positional index, so a later positional shares the first's completer)."""
+    """Return bash completion lines for the first positional with a completer or choices."""
     for action in positionals:
         completer = getattr(action, "completer", None)
         if completer == "git_heads":
@@ -149,19 +148,19 @@ def _render_bash(parser: argparse.ArgumentParser) -> str:
         options, positionals = _completable_actions(subparser)
         if not options and not positionals:
             continue
-        optstrings = " ".join(opt for a in options for opt in a.option_strings)
-        value_else = _bash_value_lines(positionals, " " * 16)
-        if optstrings and value_else:
+        option_words = " ".join(opt for a in options for opt in a.option_strings)
+        positional_lines = _bash_value_lines(positionals, " " * 16)
+        if option_words and positional_lines:
             lines = [
                 '            if [[ "$cur" == -* ]]; then',
-                '                COMPREPLY=($(compgen -W "' + optstrings + '" -- "$cur"))',
+                '                COMPREPLY=($(compgen -W "' + option_words + '" -- "$cur"))',
                 "            else",
-                *value_else,
+                *positional_lines,
                 "            fi",
             ]
-        elif optstrings:  # flag-only command: complete flags unconditionally
-            lines = ['            COMPREPLY=($(compgen -W "' + optstrings + '" -- "$cur"))']
-        else:  # positional-only command
+        elif option_words:
+            lines = ['            COMPREPLY=($(compgen -W "' + option_words + '" -- "$cur"))']
+        else:
             lines = _bash_value_lines(positionals, " " * 12)
         arms.append("        " + name + ")\n" + "\n".join(lines) + "\n            ;;")
 
@@ -171,28 +170,27 @@ def _render_bash(parser: argparse.ArgumentParser) -> str:
 
 
 def _render_completions(parser: argparse.ArgumentParser, shell: str) -> str:
-    """The zsh or bash completion script, derived entirely from the parser (subcommands, flags, help
-    text, choices) plus each value-arg's `.completer` tag. Single source of truth with `-h`."""
+    """Render the zsh or bash completion script derived from `parser`."""
     return _render_zsh(parser) if shell == "zsh" else _render_bash(parser)
 
 
 def _set_completer(action: argparse.Action, tag: str) -> None:
-    """Tag a value arg with its shell completer (`git_heads`/`directories`), read back via getattr
-    in the completion generator. Written through __dict__ so `ty` does not flag it as an unknown
-    attribute on argparse.Action."""
+    """Attach a shell completer tag to `action` via `__dict__`."""
     action.__dict__["completer"] = tag
 
 
-def _render_manpage(parser: argparse.ArgumentParser) -> str:
-    """Render a roff man page whose body is the argparse help, verbatim.
+def _escape_roff_line(raw: str) -> str:
+    """Escape backslashes, literal quotes, and leading roff request markers on one help line."""
+    escaped = raw.replace("\\", "\\e").replace("`", "\\(ga").replace("'", "\\(aq")
+    if escaped.startswith((".", "'")):
+        return "\\&" + escaped
+    return escaped
 
-    Single source of truth: the same parser feeds `-h`, `--help`, and this page. Width is
-    pinned (argparse otherwise wraps usage/options to the generating terminal's width, so the
-    output would vary by environment). Installing this page is what makes `git tree --help`
-    work: git routes `--help` to `man git-tree`.
-    """
+
+def _render_manpage(parser: argparse.ArgumentParser) -> str:
+    """Render a fixed-width roff man page from the parser's formatted help text."""
     prev_columns = os.environ.get("COLUMNS")
-    os.environ["COLUMNS"] = "80"
+    os.environ["COLUMNS"] = _MANPAGE_COLUMNS
     try:
         help_text = parser.format_help()
     finally:
@@ -201,16 +199,7 @@ def _render_manpage(parser: argparse.ArgumentParser) -> str:
         else:
             os.environ["COLUMNS"] = prev_columns
 
-    # Escape for roff, order matters: backslash first; then literal grave/apostrophe (groff
-    # renders bare `/' as typographic quotes, mandoc does not); then neutralize any line a
-    # roff parser would read as a request (leading `.` or `'`) so it prints literally.
-    lines = []
-    for raw in help_text.split("\n"):
-        line = raw.replace("\\", "\\e").replace("`", "\\(ga").replace("'", "\\(aq")
-        if line[:1] in (".", "'"):
-            line = "\\&" + line
-        lines.append(line)
-    body = "\n".join(lines)
+    body = "\n".join(_escape_roff_line(raw) for raw in help_text.split("\n"))
 
     return (
         ".TH GIT-TREE 1\n"

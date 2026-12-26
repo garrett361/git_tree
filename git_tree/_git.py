@@ -152,8 +152,7 @@ def git_echo_ok(
 
 
 def _config_bool(key: str, *, cwd: Path | str | None = None) -> bool:
-    """Value of a boolean git config key; False when unset. `--type=bool` normalizes git's
-    several spellings of true (`yes`, `on`, `1`, a bare key) to the literal "true"."""
+    """Return the normalized boolean value of a git config key, or False when unset."""
     return git("config", "--type=bool", "--get", key, cwd=cwd, check=False) == "true"
 
 
@@ -211,8 +210,6 @@ def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str
         and git_ok("merge-base", "--is-ancestor", stored, branch_ref)
     ):
         return stored
-    # A branch whose configured parent shares no history has no merge-base; return ""
-    # rather than crashing so read-only paths like `--json` degrade gracefully.
     return _merge_base(parent_ref, branch_ref)
 
 
@@ -237,34 +234,22 @@ def _unset_tree_config(branch: str) -> None:
 
 
 def _would_cycle(branch: str, new_parent: str) -> bool:
-    """True if making `new_parent` the tree-parent of `branch` would close a cycle.
-
-    Setting that edge points `branch` up at `new_parent`, so it loops iff `branch` is
-    already at or above `new_parent`: walk `new_parent`'s parent chain and stop if it
-    reaches `branch` (`new_parent == branch` is the self-parent case). Reads config
-    directly so it works before the edge exists and even from an already-cyclic state;
-    `seen` bounds the walk against a pre-existing cycle.
-    """
+    """Return True if setting `new_parent` as `branch`'s parent would close a cycle."""
     config = _tree_config()
-    node = new_parent
-    seen: set[str] = set()
-    while node in config and node not in seen:
-        if node == branch:
+    ancestor = new_parent
+    visited: set[str] = set()
+    while ancestor in config and ancestor not in visited:
+        if ancestor == branch:
             return True
-        seen.add(node)
-        node = config[node].parent
+        visited.add(ancestor)
+        ancestor = config[ancestor].parent
     return False
 
 
 def _register_child(
     child: str, parent: str, *, fork: str | None = None, warn_if_not_descendant: bool = True
 ) -> None:
-    """Register `child` under `parent`: write the tree-parent edge and the fork point
-    (the merge-base, where propagate/rebase replay from), warning if `child` doesn't
-    descend from `parent` and raising if they share no history. Pass `fork` to reuse an
-    already-computed merge-base or to record a user-chosen boundary, and
-    `warn_if_not_descendant=False` when that boundary makes the warning moot. Callers
-    handle the self/cycle checks."""
+    """Write `child`'s parent and fork without checking for cycles, raising on disjoint history."""
     child_ref = _branch_ref(child)
     parent_ref = _branch_ref(parent)
     base = fork or _merge_base(parent_ref, child_ref)
@@ -312,15 +297,7 @@ def _set_branch_remote(branch: str, remote: str) -> None:
 
 
 def _carry_remote_to_root(old_root: str, new_root: str) -> None:
-    """Carry a tree's remote anchor (branch.<root>.remote) onto a new root.
-
-    A tree has one remote, on its root; an operation that inserts a new root above the
-    old one (root split, or rebase onto a branch outside the tree) must carry the anchor
-    or push can no longer resolve it. No-op when the roots match, the old root had no
-    remote, or the new root already has its own (it brought its own tree's remote). The
-    old root keeps its key: it may still root sibling branches, and push reads only the
-    root's.
-    """
+    """Copy `old_root`'s remote anchor onto `new_root` when `new_root` has none."""
     if old_root == new_root:
         return
     old_remote = _branch_remote(old_root)
@@ -331,24 +308,14 @@ def _carry_remote_to_root(old_root: str, new_root: str) -> None:
 
 
 def _all_branch_config() -> dict[str, dict[str, str]]:
-    """Every `branch.<name>.<var>` from one `git config --list` read, as {branch: {var: value}}.
-
-    Replaces discover()'s per-branch `git config` lookups (one per local branch, plus one per
-    tree-branch) with a single subprocess. Keys are `branch.<subsection>.<var>`; the subsection
-    is a branch name that may itself contain dots (e.g. `granite-4.2`), so split on the LAST dot
-    for the variable and keep everything before it as the name. `-z` NUL-delimits records and
-    newline-separates each key from its value, so a value containing `=` stays unambiguous.
-    """
+    """Return every `branch.<name>.<var>` git config entry keyed by branch name."""
     result: dict[str, dict[str, str]] = {}
     for record in git_nul("config", "--list", "-z", check=False):
         if not record.startswith("branch."):
             continue
         key, _, value = record.partition("\n")
-        # Branch names may contain dots (e.g. `granite-4.2`), so split on the LAST dot:
-        # the variable is the final segment, the branch name is everything before it.
-        # Unambiguous only because our tree variable names contain no dot.
-        name, sep, var = key[len("branch.") :].rpartition(".")
-        if not sep:  # a top-level `branch.<var>` setting with no branch subsection
+        branch_name, has_subsection, var = key.removeprefix("branch.").rpartition(".")
+        if not has_subsection:
             continue
-        result.setdefault(name, {})[var] = value
+        result.setdefault(branch_name, {})[var] = value
     return result

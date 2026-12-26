@@ -33,12 +33,9 @@ def subcommand(
     description: str | None = None,
     arguments: Callable[[argparse.ArgumentParser], None] | None = None,
 ) -> Callable[[F], F]:
-    """Register a handler as a subcommand. Importing the defining module is what runs this,
-    which is why `git_tree/__init__.py` imports every command module."""
+    """Register a handler as a subcommand when its defining module is imported."""
 
     def decorate(fn: F) -> F:
-        # argparse accepts a duplicate subparser name silently, listing it twice in --help,
-        # so catch it here instead.
         if any(c.name == name for c in COMMANDS):
             raise RuntimeError(f"duplicate subcommand: {name}")
         COMMANDS.append(Command(name, help, fn, arguments, description=description))

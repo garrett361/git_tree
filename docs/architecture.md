@@ -18,7 +18,9 @@ All tree metadata lives in git config with no external state files or commit lab
 
 - `branch.<name>.tree-parent-branch <parent>`: the structural edge naming the branch `<name>` stacks on.
 - `branch.<name>.tree-fork-commit <commit>`: the parent tip `<name>` last rebased onto, set on `branch`, `attach`, `split-parent`, and `split-child`, and updated after each successful rebase.
-- `branch.<root>.remote <remote>`: the tree's single remote, resolved via `_root_remote` and `root_of` for push and status rather than per branch.
+- `branch.<root>.remote <remote>`: the tree's single remote, resolved via `_root_remote` and `root_of` for push and status rather than per branch. When an operation inserts a new root above an old one (such as a root split or rebasing onto a branch outside the tree), `_carry_remote_to_root` copies the old root's remote onto the new root if it lacks one while keeping the old root's key in case it still roots sibling branches.
+
+`_all_branch_config` reads `git config --list -z` in one subprocess and splits `branch.<subsection>.<var>` on the last dot because branch names may contain dots while tree variable names do not; `-z` separates keys from values with a newline so values containing `=` stay unambiguous.
 
 `_get_fork_commit` honors the stored fork commit only when it resolves to an ancestor of the branch; otherwise (a missing key, legacy branch, or manual history rewrite that moved the stored SHA off the branch's line) it falls back to `git merge-base refs/heads/<parent> refs/heads/<branch>`. That stored boundary is required once a parent moves ahead of its child, because `merge-base(parent, child)` drifts backward when the parent is amended or rebased.
 
@@ -109,7 +111,7 @@ flowchart TB
 
 `git_tree/` is organized into flat modules in a strictly acyclic, one-way import graph. `RANK` in `tests/test_repo_structure.py` is the authoritative module list and layer order; do not duplicate the per-module list in docs.
 
-- **L0** holds dependency-free foundations: error types and the closed `ErrorKind` `StrEnum`, the `@subcommand` registry, and the parser-driven man page and shell-completion renderers.
+- **L0** holds dependency-free foundations: error types and the closed `ErrorKind` `StrEnum`, the `@subcommand` registry (which rejects duplicate names because `argparse` accepts duplicate subparser names silently and lists them twice in `--help`), and the parser-driven man page and shell-completion renderers (where `_escape_roff_line` must escape backslashes before literal quote escapes so later `\(` sequences are not double-escaped).
 - **L1** wraps git subprocesses, ANSI color, branch-ref helpers, config access (including fork-commit and tree-config reads and writes), interactive prompts, and bundled skill discovery and ownership checks.
 - **L2** reads and manipulates worktree-scoped state: porcelain status and worktree-list parsing (`_worktree_entries`), rebase/sequencer/stash state readers, submodule inspection and initialization, and identity-checked worktree removal (`RemovalTarget`).
 - **L3** models the branch dependency graph (`Graph`, frozen `BranchInfo`), gathers git config, worktree list, and rebase state in `discover()` for pure `build_graph()`, exposes `warn_graph_diagnostics()` so each command emits orphan/cycle warnings to stderr once per invocation, resolves roots and `--fork` arguments, and detects stale forks. `Graph` carries `parent_of`, `children_of`, `branches`, `worktree_of` (including roots, which have no `BranchInfo`), plus `cycles` and `orphans` diagnostics.

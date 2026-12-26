@@ -46,8 +46,7 @@ def _proceed(message: str, *, yes: bool, no_input: bool) -> bool:
 
 
 def fzf_select(items: list[str], *, prompt: str = "> ", header: str | None = None) -> list[str]:
-    """Single-select via fzf; returns the chosen item as a 0-or-1 element list (empty on
-    cancel or when fzf is unavailable). List-valued so callers have one shape to handle."""
+    """Single-select an item via fzf, returning a zero- or one-element list."""
     cmd = ["fzf", "--prompt", prompt]
     if header:
         cmd.extend(["--header", header])
@@ -61,7 +60,7 @@ def fzf_select(items: list[str], *, prompt: str = "> ", header: str | None = Non
 
 
 def _fallback_select(items: list[str]) -> list[str]:
-    """Numbered-list picker for when fzf isn't installed. One choice, or empty."""
+    """Pick one item from a numbered list when fzf is unavailable, or return empty."""
     print("Select:", file=sys.stderr)
     for i, item in enumerate(items, 1):
         print(f"  {i}. {item}", file=sys.stderr)
