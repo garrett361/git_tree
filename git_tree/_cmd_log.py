@@ -37,10 +37,15 @@ def cmd_log(args: argparse.Namespace) -> None:
     descendants = graph.downstream_from(root)
     all_refs = [_branch_ref(b) for b in [root, *descendants]]
 
-    cmd = ["git", "log", "--graph", "--oneline", "--decorate"]
-    if _use_color():
-        cmd.append("--color=always")
-    cmd += all_refs
+    cmd = [
+        "git",
+        "log",
+        "--graph",
+        "--oneline",
+        "--decorate",
+        "--color=always" if _use_color() else "--color=never",
+        *all_refs,
+    ]
 
     boundary = git("merge-base", "--octopus", *all_refs, check=False)
     if boundary and git_ok("rev-parse", "--verify", f"{boundary}^"):

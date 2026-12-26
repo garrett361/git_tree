@@ -1,14 +1,59 @@
 from __future__ import annotations
 
 import argparse
+import errno
+import os
 import subprocess as sp
+import sys
+from typing import TYPE_CHECKING
 
 import pytest
 
 from git_tree._cmd_log import cmd_log
 from git_tree.cli import main
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 from .conftest import RepoHelper
+
+
+def _run_log_in_pty(cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
+    master, slave = os.openpty()
+    try:
+        proc = sp.Popen(
+            [sys.executable, "-m", "git_tree", "log"],
+            cwd=cwd,
+            env=env,
+            stdin=sp.DEVNULL,
+            stdout=slave,
+            stderr=sp.PIPE,
+        )
+    except Exception:
+        os.close(master)
+        os.close(slave)
+        raise
+    os.close(slave)
+    chunks: list[bytes] = []
+    try:
+        while True:
+            try:
+                data = os.read(master, 4096)
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    break
+                raise
+            if not data:
+                break
+            chunks.append(data)
+    finally:
+        os.close(master)
+    _, stderr = proc.communicate()
+    return (
+        proc.returncode,
+        b"".join(chunks).decode("utf-8", errors="replace"),
+        stderr.decode("utf-8", errors="replace"),
+    )
 
 
 @pytest.fixture
@@ -154,3 +199,46 @@ class TestLog:
             cmd_log(argparse.Namespace(extra=["--no-color"]))
         assert exc.value.code == 0
         assert "on b" in capture["stdout"]
+
+    def test_pty_color_honors_no_color(self, repo: RepoHelper) -> None:
+        repo.branch("b", parent="main")
+        repo.checkout("b")
+        repo.commit("b1.txt", "b1", "on b")
+        repo.checkout("main")
+
+        base_env = {**os.environ, "GIT_PAGER": "cat", "TERM": "xterm-256color"}
+        base_env.pop("NO_COLOR", None)
+
+        code, out, err = _run_log_in_pty(repo.work, base_env)
+        assert code == 0
+        assert err == ""
+        assert "on b" in out
+        assert "\x1b[" in out
+
+        no_color_env = {**base_env, "NO_COLOR": "1"}
+        code, out, err = _run_log_in_pty(repo.work, no_color_env)
+        assert code == 0
+        assert err == ""
+        assert "on b" in out
+        assert "\x1b[" not in out
+
+    def test_non_tty_stdout_suppresses_color(self, repo: RepoHelper) -> None:
+        repo.branch("b", parent="main")
+        repo.checkout("b")
+        repo.commit("b1.txt", "b1", "on b")
+        repo.checkout("main")
+        repo.git("config", "color.ui", "always")
+
+        env = {**os.environ, "GIT_PAGER": "cat", "TERM": "xterm-256color"}
+        env.pop("NO_COLOR", None)
+        proc = sp.run(
+            [sys.executable, "-m", "git_tree", "log"],
+            cwd=repo.work,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0
+        assert proc.stderr == ""
+        assert "on b" in proc.stdout
+        assert "\x1b[" not in proc.stdout
