@@ -721,6 +721,8 @@ class TestExitCodeClassification:
         "argv",
         [
             ["push", "main", "--json"],
+            ["propagate", "main", "--json"],
+            ["continue", "main", "--json"],
             ["rebase", "main", "main", "--json"],
             ["branch", "/tmp/unused", "new-b", "--parent", "main", "--json"],
             ["attach", "main", "--json"],

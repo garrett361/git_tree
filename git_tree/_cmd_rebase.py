@@ -88,8 +88,6 @@ def arguments(p: argparse.ArgumentParser) -> None:
 def cmd_rebase(args: argparse.Namespace) -> dict:
     scope = _cascade_flags(no_descendants=args.no_descendants, no_auto_rerere=args.no_auto_rerere)
     branch = _resolve_cascade_branch(args.branch, scope)
-    if args.branch is not None and not local_branch_exists(branch):
-        raise TreeError(f"No such branch: '{branch}'.", code=4)
     target: str = args.target
     graph = discover()
     warn_graph_diagnostics(graph)

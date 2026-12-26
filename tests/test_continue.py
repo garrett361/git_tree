@@ -279,19 +279,46 @@ def test_bare_cascade_in_foreign_mid_rebase_names_reason(
     assert _has_active_rebase(wt)
 
 
-def test_nonexistent_branch_behavior_matches_main(repo: RepoHelper, capsys) -> None:
-    main(["propagate", "nope", "--json"])
+@pytest.mark.parametrize("name", ["nope", "tag-only"])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["propagate"],
+        ["propagate", "--dry-run"],
+        ["continue"],
+        ["continue", "--dry-run"],
+        ["rebase", "main"],
+    ],
+)
+def test_nonexistent_branch_refused_by_cascade_commands(
+    repo: RepoHelper, capsys, argv: list[str], name: str
+) -> None:
+    if name == "tag-only":
+        repo.git("tag", name)
+    err = _run_error([*argv, name], capsys)
+    assert err["kind"] == "precondition"
+    assert err["code"] == 4
+    assert err["message"] == f"No such branch: '{name}'."
+    assert "remedy" not in err
+
+
+def test_local_branch_outside_tree_keeps_existing_behavior(repo: RepoHelper, capsys) -> None:
+    repo.git("branch", "loose", "main")
+
+    main(["propagate", "loose", "--json"])
     assert json.loads(capsys.readouterr().out) == {
         "command": "propagate",
         "ok": True,
         "branches": [],
     }
 
-    cont_err = _run_error(["continue", "nope"], capsys)
-    assert cont_err["message"] == "No rebase in progress in the subtree of 'nope'."
+    cont_err = _run_error(["continue", "loose"], capsys)
+    assert cont_err["kind"] == "precondition"
+    assert cont_err["message"] == "No rebase in progress in the subtree of 'loose'."
 
-    rebase_err = _run_error(["rebase", "main", "nope"], capsys)
-    assert rebase_err["message"] == "No such branch: 'nope'."
+    rebase_err = _run_error(["rebase", "main", "loose"], capsys, expected_code=5)
+    assert rebase_err["kind"] == "not_a_tree_branch"
+    assert rebase_err["message"] == "Branch 'loose' has no tree-parent-branch configured."
 
 
 @pytest.mark.parametrize("reason_kind", ["interactive", "unreadable", "unrelated"])

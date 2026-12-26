@@ -19,6 +19,7 @@ from git_tree._git import (
     git_echo_ok,
     git_nul,
     git_ok,
+    local_branch_exists,
 )
 from git_tree._graph import _effective_parent_of
 from git_tree._worktree import (
@@ -302,6 +303,8 @@ def _continue_cmd(branch: str, flags: list[str]) -> list[str]:
 def _resolve_cascade_branch(name: str | None, flags: list[str]) -> str:
     """Resolve an optional cascade branch argument, or report a detached mid-rebase worktree."""
     if name is not None:
+        if not local_branch_exists(name):
+            raise TreeError(f"No such branch: '{name}'.", code=4)
         return name
     try:
         return current_branch()
