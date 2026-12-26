@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from itertools import takewhile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
@@ -20,6 +21,11 @@ from git_tree._git import (
     git_ok,
 )
 from git_tree._worktree import _active_rebase_branch, _worktree_entries
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from git_tree._git import _TreeConfig
 
 
 def _resolve_fork_arg(branch: str, commit: str) -> str:
@@ -83,6 +89,16 @@ def _stale_fork_boundary(branch: str, parent: str, stored_fork: str | None = Non
         )
     )
     return copies[-1][2:] if copies else None
+
+
+@dataclass(frozen=True)
+class WorktreeRecord:
+    """One parsed `git worktree list --porcelain` record."""
+
+    path: Path
+    branch: str | None = None
+    detached: bool = False
+    prunable: bool = False
 
 
 @dataclass(frozen=True)
@@ -176,64 +192,61 @@ def _find_cycles(graph: Graph) -> list[list[str]]:
     return cycles
 
 
-def _effective_parent_of(branch: str) -> str | None:
-    """Return `branch`'s live, non-cyclic tree-parent without reading worktrees."""
-    branch_config = _tree_config()
-    graph = Graph(
-        parent_of={
-            b: bc.parent
-            for b, bc in branch_config.items()
-            if bc.parent and bc.parent in branch_config
-        }
-    )
-    cyclic = {node for cycle in _find_cycles(graph) for node in cycle}
-    return None if branch in cyclic else graph.parent_of.get(branch)
-
-
-def discover() -> Graph:
-    graph = Graph()
-
-    worktree_map: dict[str, Path] = {}
-    detached_worktrees: list[Path] = []
+def _parse_worktree_entries(entries: Sequence[Sequence[str]]) -> list[WorktreeRecord]:
+    """Parse `git worktree list --porcelain -z` records into plain values."""
+    records: list[WorktreeRecord] = []
     # Parse the whole record before deciding whether to keep it: git emits the `prunable`
     # marker after the branch/detached line.
-    for index, entry in enumerate(_worktree_entries()):
+    for entry in entries:
         path: Path | None = None
-        branch_name: str | None = None
+        branch: str | None = None
         detached = False
         prunable = False
         for line in entry:
             if line.startswith("worktree "):
                 path = Path(line.split(" ", 1)[1])
             elif line.startswith("branch refs/heads/"):
-                branch_name = line.removeprefix("branch refs/heads/")
+                branch = line.removeprefix("branch refs/heads/")
             elif line == "detached":
                 detached = True
             elif line.startswith("prunable"):
                 prunable = True
+        if path is not None:
+            records.append(WorktreeRecord(path, branch, detached=detached, prunable=prunable))
+    return records
+
+
+def build_graph(
+    branch_config: Mapping[str, _TreeConfig],
+    worktrees: Sequence[WorktreeRecord] = (),
+    rebased_branches: Mapping[Path, str] | None = None,
+) -> Graph:
+    """Build a Graph from gathered branch config, worktree records, and mid-rebase branches."""
+    graph = Graph()
+    rebased = rebased_branches or {}
+
+    worktree_map: dict[str, Path] = {}
+    detached_worktrees: list[Path] = []
+    for index, record in enumerate(worktrees):
         # A prunable worktree's directory is gone (rm -rf'd but not `git worktree prune`d).
-        # Skip it entirely: mapping it, or reading its git dir in the recovery loop below,
-        # would run git with cwd=<deleted path> and raise FileNotFoundError. Dropping it
-        # degrades to "no worktree", which surfaces a clean error downstream.
-        if path is None or prunable:
+        # Dropping it degrades to "no worktree", which surfaces a clean error downstream.
+        if record.prunable:
             continue
         if index == 0:
-            graph.main_worktree = path
-        if branch_name is not None:
-            worktree_map[branch_name] = path
-        elif detached:
+            graph.main_worktree = record.path
+        if record.branch is not None:
+            worktree_map[record.branch] = record.path
+        elif record.detached:
             # Detached mid-rebase: recover its branch name below. Applies to the primary
             # worktree too (it reports `detached` as the first record), not just linked ones.
-            detached_worktrees.append(path)
+            detached_worktrees.append(record.path)
 
     # Recover branch names for detached worktrees (mid-rebase)
     for wt_path in detached_worktrees:
-        if name := _active_rebase_branch(wt_path):
+        if name := rebased.get(wt_path):
             worktree_map[name] = wt_path
 
     graph.worktree_of = worktree_map
-
-    branch_config = _tree_config()
 
     orphaned: list[tuple[str, str]] = []
     for branch, bc in branch_config.items():
@@ -270,6 +283,22 @@ def discover() -> Graph:
                     del graph.children_of[parent]
 
     return graph
+
+
+def _effective_parent_of(branch: str) -> str | None:
+    """Return `branch`'s live, non-cyclic tree-parent without reading worktrees."""
+    return build_graph(_tree_config()).parent_of.get(branch)
+
+
+def discover() -> Graph:
+    worktrees = _parse_worktree_entries(_worktree_entries())
+    rebased = {
+        wt.path: name
+        for wt in worktrees
+        if not wt.prunable and wt.branch is None and wt.detached
+        if (name := _active_rebase_branch(wt.path))
+    }
+    return build_graph(_tree_config(), worktrees, rebased)
 
 
 def warn_graph_diagnostics(graph: Graph) -> None:
