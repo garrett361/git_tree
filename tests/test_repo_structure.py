@@ -146,12 +146,26 @@ def _match_violations(source: str, label: str = "<source>") -> list[str]:
     ]
 
 
+def _comments(source: str) -> list[tuple[int, str]]:
+    """Return `(line, text)` for every COMMENT token in `source`."""
+    return [
+        (tok.start[0], tok.string.strip())
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
+        if tok.type == tokenize.COMMENT
+    ]
+
+
+def _comment_violations(source: str, label: str = "<source>") -> list[str]:
+    """Return every comment found in `source`."""
+    return [f"{label}:{line}: {text}" for line, text in _comments(source)]
+
+
 def _suppression_violations(source: str, label: str = "<source>") -> list[str]:
     """Return lint or type-checker suppression comments found in `source`."""
     return [
-        f"{label}:{tok.start[0]}: {tok.string.strip()}"
-        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
-        if tok.type == tokenize.COMMENT and _SUPPRESSION_RE.search(tok.string)
+        f"{label}:{line}: {text}"
+        for line, text in _comments(source)
+        if _SUPPRESSION_RE.search(text)
     ]
 
 
@@ -333,6 +347,34 @@ def test_match_checker_rejects_non_exhaustive_match() -> None:
         "        typing.assert_never(obj.kind)\n"
     )
     assert _match_violations(valid_qualified) == []
+
+
+def test_no_comments_in_package() -> None:
+    root = PACKAGE.parent
+    violations = [
+        v
+        for path in sorted(PACKAGE.rglob("*.py"))
+        for v in _comment_violations(path.read_text(), label=str(path.relative_to(root)))
+    ]
+    assert not violations, (
+        "comments are disallowed in git_tree/ (use clear names, one-sentence docstrings, or "
+        "docs/architecture.md): " + "; ".join(violations)
+    )
+
+
+def test_comment_checker_rejects_comments_and_allows_strings() -> None:
+    assert _comment_violations("# standalone\nx = 1\n", label="planted") == [
+        "planted:1: # standalone"
+    ]
+    assert _comment_violations("x = 1  # inline\n", label="planted") == ["planted:1: # inline"]
+
+    safe = (
+        '"""Docstring with # hash."""\n'
+        's1 = "# not a comment"\n'
+        "s2 = f'{1} # inside f-string'\n"
+        's3 = """\n# multiline string\n"""\n'
+    )
+    assert _comment_violations(safe) == []
 
 
 def test_no_lint_or_type_suppressions() -> None:

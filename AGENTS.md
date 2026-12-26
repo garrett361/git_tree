@@ -56,9 +56,10 @@ The parser in `cli.py` is the single source of truth: those three edits wire dis
 - No `_cmd_*` module imports another `_cmd_*` module.
 - `__init__.py` imports exactly the `_cmd_*` subcommand modules (excluding `_cmd_tree`, the parser's no-subcommand default), every subcommand module registers in `_registry.COMMANDS`, and every subparser dispatches to its own `cmd_<name>` handler (`completions` and `manpage` set no `func`).
 - Every `match` statement in `git_tree/` ends with an unguarded `case _:` whose body calls `assert_never` on the match subject.
+- No `#` comments appear in `git_tree/` (use clear names, one-sentence docstrings, or [docs/architecture.md](docs/architecture.md) for rationale).
 - No `# noqa`, `# type: ignore`, or `# ty: ignore` suppression comment appears in `git_tree/` or `tests/`.
 
-The rank, exhaustive-match, and suppression checkers are each self-tested in `tests/test_repo_structure.py` against planted in-memory violations. `ty` type-checks `git_tree/`, enforcing `ErrorKind` closure on `TreeError.kind` so invalid tags fail at check time rather than reaching consumers.
+The rank, exhaustive-match, comment, and suppression checkers are each self-tested in `tests/test_repo_structure.py` against planted in-memory violations. `ty` type-checks `git_tree/`, enforcing `ErrorKind` closure on `TreeError.kind` so invalid tags fail at check time rather than reaching consumers.
 
 ## Tests
 
