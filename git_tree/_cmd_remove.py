@@ -16,7 +16,11 @@ from git_tree._git import (
     inspect_removal_target,
 )
 from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
-from git_tree._guards import _refuse_main_worktree, inspect_worktree_hazards
+from git_tree._guards import (
+    _refuse_main_worktree,
+    format_destruction_notices,
+    inspect_worktree_hazards,
+)
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -173,22 +177,12 @@ def cmd_remove(args: argparse.Namespace) -> dict:
         if b != target and facts.status is not None
     }
     print(format_tree(graph, root=target, stream=sys.stderr, snapshots=snapshots), file=sys.stderr)
-    # Said on every path, not just --force: `git status` never reports ignored files, so they are
-    # deleted without ever having been counted as dirt. `.env` files and venvs live here.
-    print("This deletes each worktree directory, git-ignored files included.", file=sys.stderr)
-    for b in blocked:
-        print(
-            f"Warning: --force will destroy uncommitted changes if present in "
-            f"'{b}' ({graph.branches[b].worktree}).\n{hazards[b].description}",
-            file=sys.stderr,
-        )
-    if mid_rebase:  # implies force
-        print(
-            "Warning: --force will discard the rebase in progress in:",
-            file=sys.stderr,
-        )
-        for b in mid_rebase:
-            print(f"  '{b}'  ({graph.branches[b].worktree})", file=sys.stderr)
+    for notice in format_destruction_notices(
+        [(b, graph.worktree_of[b], hazards[b]) for b in blocked],
+        [(b, graph.worktree_of[b]) for b in mid_rebase],
+        plural=True,
+    ):
+        print(notice, file=sys.stderr)
     print(file=sys.stderr)
     if args.dry_run:
         return {"branches": subtree}

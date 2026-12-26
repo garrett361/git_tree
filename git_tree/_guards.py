@@ -30,6 +30,7 @@ from git_tree._git import (
 from git_tree._graph import _stale_fork_boundary
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from git_tree._git import WorktreeStatus
@@ -68,6 +69,29 @@ class WorktreeHazards:
     @property
     def description(self) -> str:
         return "\n".join(f"{item.kind}: {item.detail}" for item in self.findings)
+
+
+def format_destruction_notices(
+    hazards: Sequence[tuple[str, Path, WorktreeHazards]],
+    mid_rebase: Sequence[tuple[str, Path]],
+    *,
+    plural: bool = False,
+) -> list[str]:
+    """Format ignored-files and --force destruction warnings shared by remove and rebuild."""
+    target = "each worktree directory" if plural else "the worktree directory"
+    lines = [f"This deletes {target}, git-ignored files included."]
+    for branch, path, facts in hazards:
+        if facts.findings:
+            lines.append(
+                f"Warning: --force will destroy uncommitted changes if present in "
+                f"'{branch}' ({path}).\n{facts.description}"
+            )
+    if mid_rebase:
+        lines.append(
+            "Warning: --force will discard the rebase in progress in:\n"
+            + "\n".join(f"  '{branch}'  ({path})" for branch, path in mid_rebase)
+        )
+    return lines
 
 
 def inspect_worktree_hazards(wt: Path, *, optional_locks: bool = True) -> WorktreeHazards:

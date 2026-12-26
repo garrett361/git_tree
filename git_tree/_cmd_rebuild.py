@@ -19,7 +19,11 @@ from git_tree._git import (
     inspect_removal_target,
 )
 from git_tree._graph import discover, warn_graph_diagnostics
-from git_tree._guards import _refuse_main_worktree, inspect_worktree_hazards
+from git_tree._guards import (
+    _refuse_main_worktree,
+    format_destruction_notices,
+    inspect_worktree_hazards,
+)
 from git_tree._prompt import _proceed, _require_input, _select_one
 from git_tree._registry import subcommand
 from git_tree._render import _set_completer
@@ -126,7 +130,8 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
 
     force = args.force
     worktree = inspect_removal_target(wt_path, target, force=force)
-    if not force and _has_active_rebase_safe(wt_path):
+    mid_rebase = _has_active_rebase_safe(wt_path)
+    if mid_rebase and not force:
         raise TreeError(
             f"Branch '{target}' is mid-rebase in {wt_path}. Rebuilding discards it, along with "
             f"every conflict already resolved in it (the branch ref has not moved, so that work "
@@ -136,16 +141,11 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
         )
 
     hazards = inspect_worktree_hazards(wt_path, optional_locks=not args.dry_run)
-    if hazards.findings:
-        if not force:
-            raise TreeError(
-                f"Cannot rebuild '{target}' at {wt_path}:\n{hazards.description}\n"
-                "Save any work first. Pass --force to rebuild anyway.",
-                code=4,
-            )
-        print(
-            f"Warning: --force will delete {wt_path} and any unsaved work.\n{hazards.description}",
-            file=sys.stderr,
+    if hazards.findings and not force:
+        raise TreeError(
+            f"Cannot rebuild '{target}' at {wt_path}:\n{hazards.description}\n"
+            "Save any work first. Pass --force to rebuild anyway.",
+            code=4,
         )
 
     # The branch's committed .gitmodules is the reliable signal: the (possibly corrupted)
@@ -157,6 +157,11 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
     print(f"Rebuilding '{target}' at {wt_path}:", file=sys.stderr)
     for i, step in enumerate(steps, 1):
         print(f"  {i}. {step}", file=sys.stderr)
+    for notice in format_destruction_notices(
+        [(target, wt_path, hazards)],
+        [(target, wt_path)] if mid_rebase else [],
+    ):
+        print(notice, file=sys.stderr)
     print(file=sys.stderr)
     if args.dry_run:
         return

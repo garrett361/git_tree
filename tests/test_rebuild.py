@@ -102,30 +102,21 @@ class TestRebuildMidRebase:
         assert (wt / "shared.txt").exists()
         assert repo.git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt) == "A"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="rebuild's --force waives two independent gates, dirt and mid-rebase, and prints "
-        "no warning for either, while its plan ('Remove corrupted worktree / Recreate worktree') "
-        "reads as a repair. Someone forcing past scratch edits also silently loses a paused "
-        "rebase and every conflict resolved in it. cmd_remove already prints a per-branch banner "
-        "for each ('--force will destroy uncommitted changes...', '--force will discard the "
-        "rebase in progress in:'). Fix: print both in cmd_rebuild before the confirm, reusing "
-        "that wording. Related, not asserted here: rebuild has no --dry-run, so the banner is the "
-        "only preview there can be.",
-    )
     def test_force_warns_before_discarding_the_rebase(
-        self, repo: RepoHelper, tmp_path, capsys
+        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
     ) -> None:
-        """`--force` is one flag over two risks, so it must say which one it is acting on.
+        """`--force` warns about a paused rebase before the confirmation prompt."""
+        wt = stopped_rebase(repo, tmp_path)
+        monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        The branch ref has not moved, so the resolved conflicts exist only in this worktree.
-        Destroying them silently, under a plan that reads as a repair, is the whole problem.
-        """
-        stopped_rebase(repo, tmp_path)
+        main(["rebuild", "A", "--force"])
 
-        cmd_rebuild(_ns("A", force=True))
-
-        assert "discard the rebase in progress" in capsys.readouterr().err
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        preview, _ = captured.err.split("[y/N]", 1)
+        assert "will discard the rebase in progress" in preview
+        assert "'A'" in preview and str(wt) in preview
+        assert "git-ignored files included" in preview
 
 
 class TestRebuildDirtGate:
@@ -173,30 +164,24 @@ class TestRebuildDirtGate:
 
 
 class TestRebuildIgnoredFiles:
-    @pytest.mark.xfail(
-        strict=True,
-        reason="rebuild deletes the worktree directory without saying git-ignored files go with "
-        "it. Fix: print the notice cmd_remove prints, on every path, not only under --force.",
-    )
     def test_plan_discloses_that_ignored_files_are_deleted(
-        self, repo: RepoHelper, tmp_path, capsys
+        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
     ) -> None:
-        """`remove` says this and `rebuild` does not, though both delete the same directory.
-
-        `git status` never reports ignored files, so they are never counted as dirt and the gate
-        that would refuse never sees them. A `.env` or a virtualenv is destroyed by a command
-        whose printed plan reads as a repair.
-        """
+        """`rebuild` discloses that git-ignored files go with the worktree before confirming."""
         repo.commit(".gitignore", ".env\n", "ignore .env")
         repo.branch("child", parent="main")
         wt = repo.worktree("child", str(tmp_path / "wt-child"))
         (wt / ".env").write_text("SECRET=hunter2")
-        assert repo.git("status", "--porcelain", cwd=wt) == ""  # invisible to the dirt gate
+        assert repo.git("status", "--porcelain", cwd=wt) == ""
+        monkeypatch.setattr("builtins.input", lambda _: "y")
 
-        cmd_rebuild(_ns("child"))
+        main(["rebuild", "child"])
 
-        assert not (wt / ".env").exists()  # destroyed, as the plan should have said
-        assert "git-ignored" in capsys.readouterr().err
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        preview, _ = captured.err.split("[y/N]", 1)
+        assert not (wt / ".env").exists()
+        assert "git-ignored files included" in preview
 
 
 class TestRebuildDryRun:
@@ -252,6 +237,7 @@ class TestRebuildDryRun:
         assert "1. Remove corrupted worktree" in dry.err
         assert "2. Recreate worktree" in dry.err
         assert "Initialize submodules" not in dry.err
+        assert "git-ignored files included" in dry.err
         if json_mode:
             assert json.loads(dry.out) == {"command": "rebuild", "ok": True}
         else:
@@ -309,7 +295,9 @@ class TestRebuildDryRun:
 
         assert dry.out == ""
         assert "locked worktree" in dry.err
-        assert "unsaved work" in dry.err
+        assert "git-ignored files included" in dry.err
+        assert "will destroy uncommitted changes" in dry.err
+        assert f"Uncommitted changes: {wt}" in dry.err
         assert f"Rebuilding 'feat' at {wt}:" in dry.err
         assert self._snapshot(repo, [repo.work, wt]) == before
         assert (wt / "init.txt").read_text() == "unsaved work"
@@ -318,6 +306,36 @@ class TestRebuildDryRun:
         real = capsys.readouterr()
         assert real.err.startswith(dry.err)
         assert (wt / "init.txt").read_text() == "init"
+
+    def test_force_dry_run_warns_for_mid_rebase_and_typed_hazards(
+        self, repo: RepoHelper, tmp_path, monkeypatch, capsys
+    ) -> None:
+        wt = stopped_rebase(repo, tmp_path)
+        (wt / "scratch.txt").write_text("unsaved")
+        (wt / ".gitmodules").write_text('[submodule "x"]\npath = a\n[submodule "x"]\npath = b\n')
+
+        before = self._snapshot(repo, [repo.work, wt])
+        monkeypatch.setattr("builtins.input", lambda _: pytest.fail("prompted"))
+
+        main(["rebuild", "A", "--force", "--dry-run"])
+        dry = capsys.readouterr()
+
+        assert dry.out == ""
+        assert "git-ignored files included" in dry.err
+        assert "will destroy uncommitted changes" in dry.err
+        assert f"Unreadable .gitmodules: Could not parse {wt / '.gitmodules'}" in dry.err
+        assert f"Uncommitted changes: {wt}" in dry.err
+        assert "will discard the rebase in progress" in dry.err
+        assert f"'A'  ({wt})" in dry.err
+        assert _has_active_rebase(wt)
+        assert self._snapshot(repo, [repo.work, wt]) == before
+
+        main(["rebuild", "A", "--force", "-y"])
+        real = capsys.readouterr()
+        assert real.out == ""
+        assert real.err.startswith(dry.err)
+        assert not _has_active_rebase(wt)
+        assert not (wt / "scratch.txt").exists()
 
     @pytest.mark.parametrize(
         ("case", "expected_code", "expected_kind"),
