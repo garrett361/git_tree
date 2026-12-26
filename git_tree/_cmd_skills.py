@@ -61,5 +61,6 @@ def _list_skills(args: argparse.Namespace) -> dict:
         print("\nDestinations:")
         for entry in destinations:
             print(f"  {entry['path']}  [{entry['state']}]")
-        print("\nInstall with: git tree install skills")
+        if any(entry["state"] == "not_installed" for entry in destinations):
+            print("\nInstall with: git tree install skills")
     return {"skills": [s.name for s in skills], "destinations": destinations}

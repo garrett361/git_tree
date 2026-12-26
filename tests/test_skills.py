@@ -46,11 +46,40 @@ class TestSkillsListing:
         assert states[str(foreign)] == "occupied"
         assert states[str(tmp_path / ".agents/skills/git-tree")] == "not_installed"
 
-    def test_human_listing_points_to_install_skills(self, capsys, tmp_path) -> None:
-        main(["skills", "--dir", str(tmp_path)])
-        captured = capsys.readouterr()
-        assert "Install with: git tree install skills" in captured.out
-        assert captured.err == ""
+    def test_human_listing_shows_install_hint_only_when_not_installed(
+        self, capsys, monkeypatch, tmp_path
+    ) -> None:
+        custom = tmp_path / "custom"
+        main(["skills", "--dir", str(custom)])
+        before = capsys.readouterr()
+        assert "Install with: git tree install skills" in before.out
+        assert before.err == ""
+
+        main(["install", "skills", "--dir", str(custom)])
+        capsys.readouterr()
+        main(["skills", "--dir", str(custom)])
+        after = capsys.readouterr()
+        assert "[installed]" in after.out
+        assert "Install with: git tree install skills" not in after.out
+        assert after.err == ""
+
+        occupied = tmp_path / "occupied"
+        (occupied / "git-tree").mkdir(parents=True)
+        main(["skills", "--dir", str(occupied)])
+        occ_out = capsys.readouterr()
+        assert "[occupied]" in occ_out.out
+        assert "Install with: git tree install skills" not in occ_out.out
+        assert occ_out.err == ""
+
+        home = tmp_path / "home"
+        (home / ".claude/skills/git-tree").mkdir(parents=True)
+        monkeypatch.setattr(Path, "home", lambda: home)
+        main(["skills"])
+        mixed = capsys.readouterr()
+        assert "[occupied]" in mixed.out
+        assert "[not_installed]" in mixed.out
+        assert "Install with: git tree install skills" in mixed.out
+        assert mixed.err == ""
 
     @pytest.mark.parametrize("argv", [["skills", "--install"], ["skills", "--install", "--json"]])
     def test_skills_rejects_install_flag(self, argv: list[str], capsys) -> None:
