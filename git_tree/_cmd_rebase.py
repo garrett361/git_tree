@@ -18,14 +18,15 @@ from git_tree._engine import (
 from git_tree._errors import TreeError
 from git_tree._git import (
     _active_rebase_branch,
+    _branch_ref,
     _carry_remote_to_root,
     _get_fork_commit,
     _get_tree_parent,
     _has_active_rebase,
     _is_git_tree_rebase,
+    _set_tree_parent,
     _would_cycle,
     current_branch,
-    git,
     git_lines,
     git_ok,
     local_branch_exists,
@@ -158,7 +159,7 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     if args.yes:
         flags.append("-y")
     retry = ["git", "tree", "rebase", target, branch, *flags]
-    commit_count = len(git_lines("rev-list", f"{fork_point}..{branch}"))
+    commit_count = len(git_lines("rev-list", f"{fork_point}..{_branch_ref(branch)}"))
 
     descendants = graph.downstream_from(branch)
 
@@ -255,7 +256,7 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     # branch's own rebase onto target, then cascades to descendants).
     # Reparenting onto an out-of-tree target re-roots branch's tree; both roots come from the
     # pre-rebase in-memory graph, which the config write doesn't perturb.
-    git("config", f"branch.{branch}.tree-parent-branch", target)
+    _set_tree_parent(branch, target)
     _carry_remote_to_root(root_of(graph, branch), root_of(graph, target))
     r = _rebase_branch(
         branch, target, fork_point, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd

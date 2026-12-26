@@ -129,7 +129,7 @@ def _bash_value_lines(positionals: list[argparse.Action], indent: str) -> list[s
     for action in positionals:
         completer = getattr(action, "completer", None)
         if completer == "git_heads":
-            fmt = "--format='%(refname:short)'"
+            fmt = "--format='%(refname:strip=2)'"
             return [
                 indent + f"local branches=$(git for-each-ref {fmt} refs/heads/)",
                 indent + 'COMPREPLY=($(compgen -W "$branches" -- "$cur"))',

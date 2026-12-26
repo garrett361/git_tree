@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _get_tree_parent,
     _pending_sequencer_op,
     _register_child,
+    _set_tree_parent,
+    _tree_config,
     _worktree_status,
-    all_branch_names,
     current_branch,
     git,
     git_echo_ok,
@@ -106,9 +106,9 @@ def cmd_split_child(args: argparse.Namespace) -> None:
     _require_rewind_ready(top, target, optional_locks=not args.dry_run)
 
     old_head = target.head
-    children = [b for b in all_branch_names() if _get_tree_parent(b) == target.branch]
+    children = [b for b, config in _tree_config().items() if config.parent == target.branch]
 
-    upstream = git("rev-parse", "--verify", "--quiet", f"{target.branch}@{{upstream}}", check=False)
+    upstream = git("rev-parse", "--verify", "--quiet", "@{upstream}", check=False)
     if upstream and not git_ok("merge-base", "--is-ancestor", upstream, target.commit_hash):
         print(
             f"Warning: '{target.branch}' is pushed; rewinding past its upstream. The remote will "
@@ -165,7 +165,7 @@ def cmd_split_child(args: argparse.Namespace) -> None:
 
     _register_child(new_name, target.branch, fork=target.commit_hash)
     for c in children:
-        git("config", f"branch.{c}.tree-parent-branch", new_name)
+        _set_tree_parent(c, new_name)
 
     add_split_worktree(worktree_path, new_name, init_submodules=not args.no_submodule_init)
 

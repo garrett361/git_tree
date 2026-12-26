@@ -181,6 +181,34 @@ class TestJson:
         assert by["legacy"]["fork_commit"] == base
         assert by["main"]["fork_commit"] is None
 
+    def test_forest_uses_branch_tips_despite_same_named_tags(
+        self, repo: RepoHelper, capsys
+    ) -> None:
+        base = repo.head
+        repo.branch("topic", parent="main")
+        repo.checkout("topic")
+        repo.commit("first")
+        fork = repo.head
+        repo.push("topic")
+        repo.branch("leaf")
+        repo.git("config", "branch.leaf.tree-parent-branch", "topic")
+        repo.commit("second")
+        repo.git("tag", "topic", base)
+        repo.git("tag", "leaf", base)
+
+        main(["--json"])
+
+        forest = json.loads(capsys.readouterr().out)
+        by = {b["name"]: b for b in forest["branches"]}
+        assert forest["current"] == "topic"
+        assert by["topic"]["parent"] == "main"
+        assert by["topic"]["children"] == ["leaf"]
+        assert (by["topic"]["ahead"], by["topic"]["behind"]) == (1, 0)
+        assert by["leaf"]["parent"] == "topic"
+        assert by["leaf"]["orphaned_parent"] is None
+        assert by["leaf"]["fork_commit"] == fork
+        assert by["leaf"]["pending_from_parent"] == 1
+
     def test_forest_current_ignores_same_named_tag(self, repo: RepoHelper, capsys) -> None:
         repo.git("tag", "main")
         main(["--json"])
@@ -421,7 +449,7 @@ class TestCompletionGeneration:
     def test_value_completers_land_in_the_expected_arms(self) -> None:
         zsh = _render_completions(_build_parser(), "zsh")
         bash = _render_completions(_build_parser(), "bash")
-        foreach = "git for-each-ref --format='%(refname:short)' refs/heads/"
+        foreach = "git for-each-ref --format='%(refname:strip=2)' refs/heads/"
         commands = (
             "propagate",
             "continue",
@@ -449,6 +477,28 @@ class TestCompletionGeneration:
         assert "_directories" in self._arm(zsh, "install")
         assert 'compgen -W "skills manpage"' in self._arm(bash, "install")
         assert "_directories" in self._arm(zsh, "skills")
+
+    def test_bash_completes_exact_branch_names(self, repo: RepoHelper) -> None:
+        import subprocess
+
+        repo.branch("topic")
+        repo.commit("later")
+        repo.git("tag", "topic")
+        script = _render_completions(_build_parser(), "bash")
+        result = subprocess.run(
+            ["bash"],
+            input=script
+            + """
+COMP_WORDS=(git-tree attach '')
+COMP_CWORD=2
+_git_tree
+echo "${COMPREPLY[@]}"
+""",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout.split() == ["main", "topic"]
 
     def test_yes_flag_uses_the_zsh_exclusion_group(self) -> None:
         zsh = _render_completions(_build_parser(), "zsh")

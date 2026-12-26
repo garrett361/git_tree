@@ -57,6 +57,41 @@ class TestPush:
         assert repo.git("rev-parse", "refs/heads/b", cwd=remote) == repo.head
         assert not repo.git("for-each-ref", cwd=sibling)
 
+    def test_same_named_tags_do_not_change_preview_or_push(self, repo: RepoHelper, capsys) -> None:
+        base = repo.head
+        repo.commit("parent")
+        repo.branch("topic", parent="main")
+        repo.worktree("topic")
+        repo.git("tag", "topic", base)
+        repo.git("tag", "origin/main")
+
+        assert cmd_push(_ns(dry_run=True)) == {"branches": ["main", "topic"], "skipped": []}
+        preview = capsys.readouterr().err
+        assert "'main'  [1 ahead]" in preview
+        assert "'topic'  [0 ahead]" in preview
+
+        cmd_push(_ns(yes=True))
+        assert repo.git("rev-parse", "refs/heads/topic", cwd=repo.origin) == repo.head
+        assert not repo.git("tag", cwd=repo.origin)
+
+    def test_legacy_root_resolves_remote_and_pushes_only_the_branch(self, repo: RepoHelper) -> None:
+        repo.git("tag", "stable")
+        repo.git("checkout", "-b", "stable")
+        repo.commit("parent")
+        repo.git("branch", "leaf", "HEAD")
+        repo.worktree("leaf")
+        repo.git("config", "branch.heads/stable.remote", "origin")
+        repo.git("config", "branch.leaf.tree-parent-branch", "stable")
+
+        with pytest.raises(TreeError, match="no remote configured"):
+            cmd_push(_ns(dry_run=True))
+
+        repo.git("config", "branch.leaf.tree-parent-branch", "heads/stable")
+
+        assert cmd_push(_ns(yes=True)) == {"branches": ["stable", "leaf"], "skipped": []}
+        assert repo.git("rev-parse", "refs/heads/stable", cwd=repo.origin) == repo.head
+        assert not repo.git("tag", cwd=repo.origin)
+
     def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.branch("b", parent="main")
         wt_b = repo.worktree("b", str(tmp_path / "wt-b"))
@@ -108,7 +143,7 @@ class TestPush:
 
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "+ git push --force-with-lease -u origin feature" in captured.err
+        assert "+ git push --force-with-lease -u origin refs/heads/feature" in captured.err
         # git prints the ref update on stderr; it must reach the user, not be swallowed.
         assert "feature -> feature" in captured.err
 
@@ -244,7 +279,7 @@ class TestPush:
         assert "'a': FAILED" in captured.err
         assert "skipped" in captured.err  # b not pushed because its base (a) failed
         # The failing push is echoed and git's rejection reason is shown, not swallowed.
-        assert "+ git push --force-with-lease -u origin a" in captured.err
+        assert "+ git push --force-with-lease -u origin refs/heads/a" in captured.err
         assert "remote rejected" in captured.err
 
         remote = repo.git("ls-remote", "--heads", str(repo.origin))

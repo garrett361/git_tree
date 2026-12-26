@@ -59,6 +59,21 @@ class TestSplitParent:
         assert repo.git("config", "branch.feature-base.remote", check=False) == ""
         assert _root_remote(graph, "feature") == ("main", "origin")
 
+    def test_split_records_exact_current_branch_with_same_named_tag(self, repo: RepoHelper) -> None:
+        base = repo.head
+        repo.branch("topic", parent="main")
+        repo.checkout("topic")
+        repo.commit("first")
+        split = repo.head
+        repo.commit("second")
+        repo.git("tag", "topic", base)
+
+        cmd_split_parent(_parent_ns(after=split, name="prior", no_worktree=True))
+
+        assert discover().parent_of == {"topic": "prior", "prior": "main"}
+        assert repo.git("config", "branch.topic.tree-fork-commit") == split
+        assert repo.git("config", "branch.prior.tree-fork-commit") == base
+
     def test_existing_parent_name_errors_cleanly(
         self, repo: RepoHelper, monkeypatch, pick_fzf
     ) -> None:
@@ -256,6 +271,22 @@ class TestSplitChild:
         assert graph.parent_of["later"] == "feature"
         assert repo.git("config", "branch.later.tree-fork-commit") == c1
         assert "branch refs/heads/later" not in repo.git("worktree", "list", "--porcelain")
+
+    def test_child_split_preserves_legacy_keys_and_records_plain_parent(
+        self, repo: RepoHelper
+    ) -> None:
+        c1, _, c3 = self._feature(repo)
+        repo.branch("leaf")
+        repo.git("tag", "feature", c1)
+        repo.git("tag", "leaf", c1)
+        repo.git("config", "branch.heads/leaf.tree-parent-branch", "heads/feature")
+        repo.git("config", "branch.heads/leaf.tree-fork-commit", c3)
+
+        cmd_split_child(_child_ns(after=c1, name="later", no_worktree=True))
+
+        assert repo.git("config", "branch.later.tree-parent-branch") == "feature"
+        assert repo.git("config", "branch.heads/leaf.tree-parent-branch") == "later"
+        assert discover().downstream_from("main") == ["feature", "later", "leaf"]
 
     def test_child_declining_confirmation_aborts_before_any_mutation(
         self, repo: RepoHelper, monkeypatch, no_fzf

@@ -13,7 +13,7 @@ description: Cascade a branch's changes to its descendants with git-tree, and dr
 git tree --json
 ```
 
-Check `rebase_in_progress` first. If a cascade is paused, go to step 3. Otherwise, use `pending_from_parent` to find branches that fell behind. Name the **parent** of a branch that needs updating because `propagate` updates only descendants.
+Check `rebase_in_progress` first. If a cascade is paused, go to step 3. Otherwise, use `pending_from_parent` to find branches that fell behind. Name the **parent** of a branch that needs updating because `propagate` updates only descendants. Use the branch name from the JSON as written, even when a tag shares that name.
 
 ## 2. Run it
 

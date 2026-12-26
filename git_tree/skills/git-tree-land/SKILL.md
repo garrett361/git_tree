@@ -48,8 +48,7 @@ Name the child as the second argument, so this runs from anywhere, once per dire
 git tree rebase <parent> <child> -y
 ```
 
-The target must be a local branch. `origin/main`, a tag, or a raw commit is refused. Order among
-children does not matter, and each child's subtree is independent. Do every direct child.
+Use the exact local branch name for the target, even when a tag shares that name. A tag, remote-tracking ref or raw commit alone cannot serve as a target. Order among children does not matter, and each child's subtree is independent. Do every direct child.
 
 On a conflict, follow the `git-tree-propagate` skill to resolve it with the user and resume with `git tree continue <child>`.
 

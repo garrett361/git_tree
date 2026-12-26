@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
+    _branch_ref,
     _force_remove_worktree,
     _has_active_rebase_safe,
     _init_submodules,
@@ -149,7 +150,7 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
 
     # The branch's committed .gitmodules is the reliable signal: the (possibly corrupted)
     # worktree may be missing files, but the recreated one checks out the branch tip.
-    has_submodules = git_ok("cat-file", "-e", f"{target}:.gitmodules")
+    has_submodules = git_ok("cat-file", "-e", f"{_branch_ref(target)}:.gitmodules")
     steps = ["Remove corrupted worktree", "Recreate worktree"]
     if has_submodules:
         steps.append("Initialize submodules")

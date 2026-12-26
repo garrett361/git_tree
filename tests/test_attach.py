@@ -13,7 +13,7 @@ from git_tree._errors import TreeError
 from git_tree._graph import discover, roots
 from git_tree.cli import main
 
-from .conftest import RepoHelper, _git, cli_args
+from .conftest import FZF_SELECT, RepoHelper, _git, cli_args
 
 
 def _ns(**kwargs) -> object:
@@ -417,6 +417,20 @@ class TestAttachNamedBranch:
         cmd_attach(_ns(parent="main", branch="feature", fork=f1))
         assert repo.git("config", "branch.feature.tree-fork-commit") == f1
 
+    def test_picker_uses_exact_names_and_branch_fork(self, repo: RepoHelper, monkeypatch) -> None:
+        base = repo.head
+        repo.commit("parent")
+        tip = repo.head
+        repo.git("checkout", "-b", "topic")
+        repo.git("tag", "main", base)
+        repo.git("tag", "topic", base)
+        monkeypatch.setattr(FZF_SELECT, lambda items, **kwargs: items)
+
+        cmd_attach(_ns())
+
+        assert repo.git("config", "branch.topic.tree-parent-branch") == "main"
+        assert repo.git("config", "branch.topic.tree-fork-commit") == tip
+
     def test_same_named_tag_on_parent_resolves_parent_branch(self, repo: RepoHelper) -> None:
         base_old = repo.head
         repo.git("checkout", "-b", "base")
@@ -428,6 +442,9 @@ class TestAttachNamedBranch:
 
         cmd_attach(_ns(parent="base", branch="feature"))
         assert repo.git("config", "branch.feature.tree-parent-branch") == "base"
+        assert repo.git("config", "branch.feature.tree-fork-commit") == b1
+
+        cmd_attach(_ns(parent="base", branch="feature", fork="base"))
         assert repo.git("config", "branch.feature.tree-fork-commit") == b1
 
     def test_legacy_heads_prefixed_config_works_for_forest_and_implicit_attach(
@@ -456,8 +473,11 @@ class TestAttachNamedBranch:
         main(["--json"])
         forest = json.loads(capsys.readouterr().out)
         by = {b["name"]: b for b in forest["branches"]}
-        assert by["heads/stable"]["parent"] == "main"
-        assert by["leaf"]["parent"] == "heads/stable"
+        assert forest["current"] == "stable"
+        assert by["stable"]["parent"] == "main"
+        assert by["stable"]["fork_commit"] == m1
+        assert by["leaf"]["parent"] == "stable"
+        assert by["leaf"]["fork_commit"] == s1
 
         cmd_attach(_ns(parent="main"))
         assert repo.git("config", "branch.heads/stable.tree-parent-branch") == "main"

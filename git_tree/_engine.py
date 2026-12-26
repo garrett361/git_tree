@@ -11,6 +11,7 @@ from git_tree._errors import ConflictError, ErrorKind, TreeError
 from git_tree._git import (
     _active_rebase_branch,
     _active_rebase_onto,
+    _branch_ref,
     _foreign_rebase_phrase,
     _foreign_rebase_reason,
     _get_fork_commit,
@@ -124,7 +125,7 @@ def _rebase_onto(
         "rebase",
         "--no-reapply-cherry-picks",
         "--onto",
-        parent,
+        _branch_ref(parent),
         fork_point,
         cwd=cwd,
     )
@@ -275,7 +276,7 @@ def _rebase_branch(
     # Rebase succeeded; record the fork before the pop (which only touches the
     # working tree). `rev-parse(onto)` is stable here — rebasing `branch` never
     # moves `onto`.
-    _set_fork_commit(branch, git("rev-parse", onto))
+    _set_fork_commit(branch, git("rev-parse", _branch_ref(onto)))
     # Keep the stash commit, not `stash@{0}`: `refs/stash` is shared by every worktree in the repo,
     # so the index the user reads later may name a different worktree's entry.
     unpopped = stash if stash and not git_echo_ok("stash", "pop", cwd=cwd) else None

@@ -9,6 +9,7 @@ from git_tree._errors import TreeError
 from git_tree._git import (
     _carry_remote_to_root,
     _set_fork_commit,
+    _set_tree_parent,
     git,
     git_echo_ok,
     git_lines,
@@ -49,7 +50,7 @@ def cmd_split_parent(args: argparse.Namespace) -> None:
     if not git_echo_ok("branch", parent_name, target.commit_hash):
         raise TreeError(f"Could not create branch '{parent_name}' (see output above).")
 
-    git("config", f"branch.{target.branch}.tree-parent-branch", parent_name)
+    _set_tree_parent(target.branch, parent_name)
     _set_fork_commit(target.branch, target.commit_hash)
     if target.old_fork is not None:
         assert target.parent is not None

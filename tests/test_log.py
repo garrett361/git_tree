@@ -36,6 +36,8 @@ class TestLog:
         repo.commit("b1.txt", "b1", "on b")
         repo.checkout("main")
         repo.commit("a2.txt", "a2", "second on main")
+        repo.git("tag", "b", "HEAD^")
+        repo.git("tag", "main", "HEAD^")
 
         with pytest.raises(SystemExit) as exc:
             cmd_log(argparse.Namespace(extra=["--no-color"]))

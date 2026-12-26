@@ -35,6 +35,21 @@ def _no_confirm(_message: str) -> bool:
 
 
 class TestPropagate:
+    def test_same_named_tag_cannot_drop_parent_commit(self, repo: RepoHelper) -> None:
+        repo.git("tag", "topic")
+        repo.git("checkout", "-b", "topic")
+        repo.commit("parent")
+        tip = repo.head
+        repo.git("checkout", "-b", "leaf")
+        repo.commit("child")
+        repo.git("config", "branch.leaf.tree-parent-branch", "topic")
+        repo.git("config", "branch.leaf.tree-fork-commit", tip)
+
+        assert cmd_propagate(_ns(branch="topic", yes=True)) == {"branches": ["leaf"]}
+
+        assert repo.git("rev-parse", "HEAD^") == tip
+        assert repo.git("config", "branch.leaf.tree-fork-commit") == tip
+
     def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.commit("a1.txt", "a1", "commit on main for b")
         repo.branch("b", parent="main")
@@ -966,6 +981,7 @@ class TestContinueGuards:
         with pytest.raises(ConflictError):
             cmd_propagate(_ns(branch="A", yes=True))
         assert _has_active_rebase(wt_A1)
+        repo.git("tag", "A", "main")
 
         # The user fixes something on the parent while they are in there resolving.
         (wt_A / "later.txt").write_text("later")
@@ -980,7 +996,9 @@ class TestContinueGuards:
         # Both halves of "A1 is a child of A": the shape, and the boundary the next propagate
         # replays from. A correct shape over a stale fork still misleads the following run.
         assert "A gains a fix during the conflict" in repo.git("log", "--oneline", "A1")
-        assert repo.git("config", "branch.A1.tree-fork-commit") == repo.git("rev-parse", "A")
+        assert repo.git("config", "branch.A1.tree-fork-commit") == repo.git(
+            "rev-parse", "refs/heads/A"
+        )
         # Landing on the live parent must not cost A1 its own work: an exclude boundary set to
         # the parent tip while A1 still sits below it would replay nothing.
         assert "A1 edits shared" in repo.git("log", "--oneline", "A1")

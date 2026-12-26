@@ -41,10 +41,7 @@ that order to the user before touching anything. Every step below runs in that o
 git tree push <bottom-branch> -y
 ```
 
-This pushes the branch and every descendant to the tree's single remote with `--force-with-lease`,
-parents before children, skipping a branch's descendants if it fails so a partial stack never lands.
-Do it before any `gh` call: `gh stack link` pushes branch-name arguments itself, and pushing first
-makes that a no-op, leaving git-tree the only thing that writes remote refs.
+Pass the exact branch name from the JSON, even when a tag shares that name. Git-tree pushes the branch and its descendants to the tree's single remote with `--force-with-lease`, parents first. If a push fails, git-tree skips that branch's descendants. Push before any `gh` call so the push that `gh stack link` performs for branch arguments has nothing left to update.
 
 If a lease is rejected, stop before creating PRs. Fetch and inspect every branch in the push. Reconcile remote commits by rebasing or merging before pushing again. Fetching advances the lease, so a blind retry can overwrite those commits.
 

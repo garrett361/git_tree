@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
+    _branch_ref,
     _get_fork_commit,
     _get_tree_parent,
     _init_submodules_or_warn,
     _merge_base,
     _resolve_commit,
     _run,
+    all_branch_names,
     current_branch,
     git,
     git_echo_ok,
@@ -94,7 +96,7 @@ def prepare_split(args: argparse.Namespace, *, select_header: Callable[[str], st
     if parent:
         if not local_branch_exists(parent):
             raise TreeError(f"Parent '{parent}' does not exist.", code=4)
-        if not _merge_base(parent, branch):
+        if not _merge_base(_branch_ref(parent), _branch_ref(branch)):
             raise TreeError(
                 f"No common history between '{parent}' and '{branch}'.",
                 code=4,
@@ -130,7 +132,7 @@ def _validate_branch_name(name: str) -> None:
     proc = _run("git", "check-ref-format", "--branch", name, check=False)
     if proc.returncode != 0 or proc.stdout.removesuffix("\n") != name:
         raise TreeError(f"Invalid branch name: '{name}'.", code=4)
-    for existing in git_lines("for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"):
+    for existing in all_branch_names():
         if existing == name:
             raise TreeError(f"Branch '{name}' already exists.", code=4)
         if name.startswith(f"{existing}/") or existing.startswith(f"{name}/"):

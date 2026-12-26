@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._git import (
     Color,
+    _branch_ref,
     _color,
     _get_fork_commit,
     _has_active_rebase,
@@ -58,11 +59,16 @@ class BranchSnapshot:
 
 def _ahead_behind(branch: str, remote: str | None, worktree: Path) -> tuple[int, int] | None:
     """(ahead, behind) of `branch` vs its remote-tracking ref, or None if no remote ref."""
-    remote_ref = f"{remote}/{branch}" if remote else None
+    remote_ref = f"refs/remotes/{remote}/{branch}" if remote else None
     if not remote_ref or not git_ok("rev-parse", "--verify", remote_ref, cwd=worktree):
         return None
     counts = git(
-        "rev-list", "--left-right", "--count", f"{branch}...{remote_ref}", cwd=worktree, check=False
+        "rev-list",
+        "--left-right",
+        "--count",
+        f"{_branch_ref(branch)}...{remote_ref}",
+        cwd=worktree,
+        check=False,
     )
     parts = counts.split() if counts else []
     if len(parts) == 2 and all(p.isdigit() for p in parts):
@@ -114,7 +120,7 @@ def _git_status_summary(
 
 def _effective_fork_commit(branch: str, parent: str | None, stored_fork: str | None) -> str | None:
     """Return the effective replay boundary, or None with no parent or no common history."""
-    if not parent or not _merge_base(parent, branch):
+    if not parent or not _merge_base(_branch_ref(parent), _branch_ref(branch)):
         return None
     return _get_fork_commit(branch, parent, stored_fork) or None
 
@@ -124,7 +130,7 @@ def _pending_commit_count(parent: str, child: str, stored_fork: str | None = Non
     base = _get_fork_commit(child, parent, stored_fork)
     if not base:
         return 0
-    out = git("rev-list", "--count", f"{base}..{parent}", check=False)
+    out = git("rev-list", "--count", f"{base}..{_branch_ref(parent)}", check=False)
     return int(out) if out else 0
 
 

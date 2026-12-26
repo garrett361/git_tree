@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
 from git_tree._git import (
+    _branch_ref,
     _check_submodule_health,
     _config_bool,
     _get_fork_commit,
@@ -201,7 +202,7 @@ def _require_clean_state(branches: list[str], graph: Graph, resume_cmd: list[str
 
 def _require_common_history(pairs: list[tuple[str, str]]) -> None:
     """Refuse any (branch, parent) pair with disjoint history before mutating."""
-    disjoint = [(b, p) for b, p in pairs if not _merge_base(p, b)]
+    disjoint = [(b, p) for b, p in pairs if not _merge_base(_branch_ref(p), _branch_ref(b))]
     if not disjoint:
         return
     if len(disjoint) == 1:
@@ -261,8 +262,8 @@ def _require_fresh_forks(
             continue
         stale.append(b)
         fork = _get_fork_commit(b, parent, stored_fork)
-        replay_now = len(git_lines("rev-list", f"{fork}..{b}"))
-        replay_fixed = len(git_lines("rev-list", f"{boundary}..{b}"))
+        replay_now = len(git_lines("rev-list", f"{fork}..{_branch_ref(b)}"))
+        replay_fixed = len(git_lines("rev-list", f"{boundary}..{_branch_ref(b)}"))
         copies = replay_now - replay_fixed
         if rebase_onto and rebase_onto[0] == b:
             remedy = ["git", "tree", "rebase", rebase_onto[1], b, "--fork", boundary]

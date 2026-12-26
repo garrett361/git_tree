@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _all_branch_config,
     _branch_ref,
     _init_submodules_or_warn,
     _merge_base,
@@ -30,20 +29,10 @@ if TYPE_CHECKING:
 
 
 def _is_configured_tree_member(name: str, graph: Graph) -> bool:
-    if name in graph.parent_of or name in graph.children_of:
-        return True
-    config = _all_branch_config()
-    aliases = {name}
-    legacy_alias = f"heads/{name}"
-    if not local_branch_exists(legacy_alias):
-        aliases.add(legacy_alias)
-    if any(config.get(alias, {}).get("tree-parent-branch") for alias in aliases):
-        return True
-    return any(
-        local_branch_exists(b)
-        or (b.startswith("heads/") and local_branch_exists(b.removeprefix("heads/")))
-        for b, bc in config.items()
-        if bc.get("tree-parent-branch") in aliases
+    return (
+        name in graph.branches
+        or name in graph.children_of
+        or any(child == name for child, _ in graph.orphans)
     )
 
 
@@ -108,7 +97,7 @@ def cmd_branch(args: argparse.Namespace) -> None:
         raise TreeError(_existing_branch_message(name, parent, path, graph), code=4)
     _require_worktrees([parent], graph)
 
-    if not git_echo_ok("worktree", "add", path, "-b", name, parent):
+    if not git_echo_ok("worktree", "add", path, "-b", name, _branch_ref(parent)):
         raise TreeError(f"Failed to create worktree at {path}.")
     git("config", f"branch.{name}.tree-parent-branch", parent)
     _set_fork_commit(name, git("rev-parse", _branch_ref(parent)))

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
 from git_tree._git import (
+    _branch_ref,
     current_branch,
     git,
     git_echo,
@@ -93,20 +94,21 @@ def cmd_push(args: argparse.Namespace) -> dict:
     new_roots: set[str] = set()
 
     for b in push_set:
+        branch_ref = _branch_ref(b)
         parent = graph.parent_of.get(b)
         if parent and b != branch:
-            merge_base = git("merge-base", parent, b)
-            parent_tip = git("rev-parse", parent)
+            merge_base = git("merge-base", _branch_ref(parent), branch_ref)
+            parent_tip = git("rev-parse", _branch_ref(parent))
             if merge_base != parent_tip:
                 stale.add(b)
                 continue
 
-        remote_ref = f"{root_remote}/{b}"
+        remote_ref = f"refs/remotes/{root_remote}/{b}"
         if git_ok("rev-parse", "--verify", remote_ref):
-            ahead[b] = len(git_lines("rev-list", f"{remote_ref}..{b}"))
+            ahead[b] = len(git_lines("rev-list", f"{remote_ref}..{branch_ref}"))
         elif parent:
-            base = git("merge-base", parent, b)
-            ahead[b] = len(git_lines("rev-list", f"{base}..{b}"))
+            base = git("merge-base", _branch_ref(parent), branch_ref)
+            ahead[b] = len(git_lines("rev-list", f"{base}..{branch_ref}"))
         else:
             # Never-pushed root: no remote ref and no parent to count against, so an
             # "ahead" number is meaningless (merge-base(b, b) is b -> a bogus 0). It's new.
@@ -157,7 +159,7 @@ def cmd_push(args: argparse.Namespace) -> dict:
             blocked.add(b)
             continue
 
-        res = git_echo("push", "--force-with-lease", "-u", root_remote, b)
+        res = git_echo("push", "--force-with-lease", "-u", root_remote, _branch_ref(b))
         if res.returncode == 0:
             results.append((b, "ok"))
         else:

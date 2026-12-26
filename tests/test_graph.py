@@ -11,6 +11,21 @@ class TestDiscover:
         graph = discover()
         assert graph.parent_of["feature-a"] == "main"
 
+    def test_literal_heads_branch_takes_precedence_over_legacy_alias(
+        self, repo: RepoHelper
+    ) -> None:
+        repo.branch("topic")
+        repo.branch("heads/topic", parent="main")
+        repo.branch("leaf", parent="heads/topic")
+        repo.commit("later")
+        repo.git("tag", "topic")
+
+        graph = discover()
+
+        assert graph.parent_of == {"heads/topic": "main", "leaf": "heads/topic"}
+        assert graph.downstream_from("main") == ["heads/topic", "leaf"]
+        assert graph.orphans == []
+
     def test_branches_without_config_excluded(self, repo: RepoHelper) -> None:
         repo.git("branch", "no-config")
         graph = discover()

@@ -31,6 +31,23 @@ def _no_confirm(_message: str) -> bool:
 
 
 class TestRebase:
+    def test_rebases_onto_branch_even_with_same_named_tags(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("topic", parent="main")
+        repo.git("checkout", "-b", "target")
+        repo.commit("target-file")
+        tip = repo.head
+        repo.checkout("topic")
+        repo.commit("own")
+        repo.git("tag", "topic", "main")
+        repo.git("tag", "target", "main")
+
+        cmd_rebase(_ns(target="target", yes=True))
+
+        assert "'topic'  [1 commits]" in capsys.readouterr().err
+        assert repo.git("rev-parse", "HEAD^") == tip
+        assert repo.git("config", "branch.topic.tree-parent-branch") == "target"
+        assert repo.git("config", "branch.topic.tree-fork-commit") == tip
+
     def test_yes_skips_confirmation(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         repo.branch("feature", parent="main")
         wt = repo.worktree("feature", str(tmp_path / "wt-feature"))

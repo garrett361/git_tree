@@ -11,13 +11,12 @@ from pathlib import Path
 from git_tree._errors import TreeError
 from git_tree._git import (
     _active_rebase_branch,
-    _all_branch_config,
     _branch_ref,
     _branch_remote,
     _get_fork_commit,
     _resolve_commit,
+    _tree_config,
     _worktree_entries,
-    all_branch_names,
     git,
     git_lines,
     git_ok,
@@ -52,21 +51,23 @@ def _stale_fork_boundary(branch: str, parent: str, stored_fork: str | None = Non
     are also patch-equivalent to a parent commit, so a commit matching only by subject ("wip")
     is never dropped. A range with merges is never flagged. Returns the last copy.
     """
+    parent_ref = _branch_ref(parent)
+    branch_ref = _branch_ref(branch)
     # A missing parent (an orphan read by `--json`) has nothing to copy from.
-    if not git_ok("rev-parse", "--verify", "--quiet", parent):
+    if not git_ok("rev-parse", "--verify", "--quiet", parent_ref):
         return None
-    if git_ok("merge-base", "--is-ancestor", parent, branch):
+    if git_ok("merge-base", "--is-ancestor", parent_ref, branch_ref):
         return None
     fork = _get_fork_commit(branch, parent, stored_fork)
     if not fork:
         return None
-    if git("rev-list", "--merges", "-n1", f"{fork}..{branch}"):
+    if git("rev-list", "--merges", "-n1", f"{fork}..{branch_ref}"):
         return None
-    parent_subjects = Counter(git_lines("log", "--format=%s", f"{fork}..{parent}"))
+    parent_subjects = Counter(git_lines("log", "--format=%s", f"{fork}..{parent_ref}"))
     if not parent_subjects:
         return None
     run: list[str] = []
-    for line in git_lines("log", "--reverse", "--format=%H %s", f"{fork}..{branch}"):
+    for line in git_lines("log", "--reverse", "--format=%H %s", f"{fork}..{branch_ref}"):
         sha, _, subject = line.partition(" ")
         if not parent_subjects[subject]:
             break
@@ -79,7 +80,7 @@ def _stale_fork_boundary(branch: str, parent: str, stored_fork: str | None = Non
     copies = list(
         takewhile(
             lambda line: line.startswith("- "),
-            git_lines("cherry", parent, run[-1], f"{run[0]}^"),
+            git_lines("cherry", parent_ref, run[-1], f"{run[0]}^"),
         )
     )
     return copies[-1][2:] if copies else None
@@ -219,26 +220,22 @@ def discover() -> Graph:
 
     graph.worktree_of = worktree_map
 
-    all_branches = all_branch_names()
-    all_branches_set = set(all_branches)
-    branch_config = _all_branch_config()
+    branch_config = _tree_config()
 
     orphaned: list[tuple[str, str]] = []
-    for branch in all_branches:
-        bc = branch_config.get(branch, {})
-        parent = bc.get("tree-parent-branch", "")
+    for branch, bc in branch_config.items():
+        parent = bc.parent
         if not parent:
             continue
 
-        if parent not in all_branches_set:
+        if parent not in branch_config:
             orphaned.append((branch, parent))
             continue
 
-        fork_commit = bc.get("tree-fork-commit", "")
         info = BranchInfo(
             name=branch,
             worktree=worktree_map.get(branch),
-            fork_commit=fork_commit,
+            fork_commit=bc.fork_commit,
         )
         graph.branches[branch] = info
         graph.parent_of[branch] = parent

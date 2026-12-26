@@ -601,6 +601,8 @@ class TestStaleFork:
         self, repo: RepoHelper, monkeypatch, tmp_path, capsys
     ) -> None:
         b_copy, _ = _stale_child(repo, monkeypatch, tmp_path)
+        repo.git("tag", "P", "main")
+        repo.git("tag", "C", "main")
         capsys.readouterr()
         main(["--json"])
         branches = {b["name"]: b for b in json.loads(capsys.readouterr().out)["branches"]}

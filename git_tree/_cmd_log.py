@@ -6,7 +6,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
-from git_tree._git import _use_color, current_branch, git, git_ok
+from git_tree._git import _branch_ref, _use_color, current_branch, git, git_ok
 from git_tree._graph import discover, root_of, warn_graph_diagnostics
 from git_tree._registry import subcommand
 
@@ -36,7 +36,7 @@ def cmd_log(args: argparse.Namespace) -> None:
 
     root = root_of(graph, branch)
     descendants = graph.downstream_from(root)
-    all_refs = [root] + descendants
+    all_refs = [_branch_ref(b) for b in [root, *descendants]]
 
     cmd = ["git", "log", "--graph", "--oneline", "--decorate"]
     if _use_color():

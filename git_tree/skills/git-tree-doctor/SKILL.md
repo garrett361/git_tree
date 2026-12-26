@@ -21,7 +21,7 @@ The branch does not descend from its parent, and its replay range opens with its
 git tree attach <parent> <branch> --fork <sha>
 ```
 
-Confirm with the user first that the commits up to `<sha>` really are copies. Matching subjects are not enough; check the patches with `git cherry -v <parent> <sha> <fork>`, where `<fork>` is the branch's `fork_commit` from `git tree --json` (its recorded `tree-fork-commit` when valid, else `git merge-base <parent> <branch>`). Every line it prints must start with `-`. For the branch that `git tree rebase` is moving, `git tree rebase <target> <branch> --fork <sha>` does the same in one step. If the detection is wrong, re-run the refused command with `--allow-stale-fork`.
+Confirm with the user first that the commits up to `<sha>` really are copies. Matching subjects are not enough; check the patches with `git cherry -v refs/heads/<parent> <sha> <fork>`, where `<fork>` is the branch's `fork_commit` from `git tree --json` (its recorded `tree-fork-commit` when valid, else `git merge-base refs/heads/<parent> refs/heads/<branch>`). Every line it prints must start with `-`. For the branch that `git tree rebase` is moving, `git tree rebase <target> <branch> --fork <sha>` does the same in one step. If the detection is wrong, re-run the refused command with `--allow-stale-fork`.
 
 ## `orphaned_parent: <name>`
 

@@ -5,12 +5,14 @@
 - **Tree**: a rooted hierarchy of local git branches connected by parent edges. A repository can hold multiple independent trees (a forest). A tree has one remote, read from its root branch.
 - **Branch**: a local ref participating in a tree. Non-root branches have a recorded parent and fork commit; root branches have no parent edge and no `BranchInfo` entry.
 - **Parent edge**: the directed dependency `parent -> child` saying that `child` stacks its own commits on top of `parent`.
-- **Fork commit**: the commit on `child`'s history separating upstream history from `child`'s own commits (normally the `parent` tip `child` was last rebased onto). It is the exclude boundary passed to `git rebase --onto <parent> <fork>`.
+- **Fork commit**: the commit on `child`'s history separating upstream history from `child`'s own commits (normally the `parent` tip `child` was last rebased onto). It is the exclude boundary passed to `git rebase --onto refs/heads/<parent> <fork>`.
 - **Worktree**: a git checkout of a branch. In practice most non-root branches live in linked worktrees so the whole tree stays checked out at once, though a non-root branch can live in the primary worktree or have no worktree at all (for example after `split-parent --no-worktree` or `attach <parent> <branch>`); cascades require every in-scope branch to have a worktree.
 - **Cascade**: a breadth-first traversal (`Graph.downstream_from()`) that rebases every descendant of a changed branch in topological order (parents before children).
 - **Resume**: continuing a cascade that halted on a merge conflict by finishing the interrupted rebase, recording its actual replay base, rebasing onto the live parent if it moved while paused, and continuing through the remaining descendants.
 
 ## 2. Dependency storage
+
+Tree commands and JSON use exact local branch names. Git revision arguments use `refs/heads/<name>` so a tag with the same name cannot redirect history operations. Legacy `heads/<name>` tree keys and parent values still refer to `<name>` unless a literal branch named `heads/<name>` exists. An existing parent edge under the exact name takes precedence. A legacy root remote is used only when a parent edge names the alias and the exact root has no remote.
 
 All tree metadata lives in git config with no external state files or commit labels:
 
@@ -18,15 +20,15 @@ All tree metadata lives in git config with no external state files or commit lab
 - `branch.<name>.tree-fork-commit <commit>`: the parent tip `<name>` last rebased onto, set on `branch`, `attach`, `split-parent`, and `split-child`, and updated after each successful rebase.
 - `branch.<root>.remote <remote>`: the tree's single remote, resolved via `_root_remote` and `root_of` for push and status rather than per branch.
 
-`_get_fork_commit` honors the stored fork commit only when it resolves to an ancestor of the branch; otherwise (a missing key, legacy branch, or manual history rewrite that moved the stored SHA off the branch's line) it falls back to `git merge-base <parent> <branch>`. That stored boundary is required once a parent moves ahead of its child, because `merge-base(parent, child)` drifts backward when the parent is amended or rebased.
+`_get_fork_commit` honors the stored fork commit only when it resolves to an ancestor of the branch; otherwise (a missing key, legacy branch, or manual history rewrite that moved the stored SHA off the branch's line) it falls back to `git merge-base refs/heads/<parent> refs/heads/<branch>`. That stored boundary is required once a parent moves ahead of its child, because `merge-base(parent, child)` drifts backward when the parent is amended or rebased.
 
-`--fork <commit>` on `attach` and `rebase` sets the boundary explicitly; `_resolve_fork_arg` refuses a commit that is not an ancestor of the branch, since `_get_fork_commit` would silently ignore it. Without `--fork`, `attach` records `merge-base`, with one deliberate exception: re-attaching a branch to its current parent keeps the existing recorded fork when it is still an ancestor of the branch and not an ancestor of the merge-base (the parent was rewritten, so the merge-base drifted below it). A recorded fork at or below the merge-base is replaced, because `fork..merge-base` is already on the parent and replaying it would conflict. Attaching to a new parent always records the merge-base. To reset a kept fork to the merge-base, pass `--fork $(git merge-base <parent> <branch>)` explicitly.
+`--fork <commit>` on `attach` and `rebase` sets the boundary explicitly; `_resolve_fork_arg` refuses a commit that is not an ancestor of the branch, since `_get_fork_commit` would silently ignore it. Without `--fork`, `attach` records `merge-base`, with one deliberate exception: re-attaching a branch to its current parent keeps the existing recorded fork when it is still an ancestor of the branch and not an ancestor of the merge-base (the parent was rewritten, so the merge-base drifted below it). A recorded fork at or below the merge-base is replaced, because `fork..merge-base` is already on the parent and replaying it would conflict. Attaching to a new parent always records the merge-base. To reset a kept fork to the merge-base, pass `--fork $(git merge-base refs/heads/<parent> refs/heads/<branch>)` explicitly.
 
 ## 3. Cascade, fork boundary, and resume
 
 A cascade runs in topological order (BFS via `Graph.downstream_from()`). Before rewriting anything, `_require_ready` verifies that every in-scope branch has a worktree (`_require_worktrees`), healthy submodules (`_require_healthy_submodules`), and a clean or resumable worktree state (`_require_clean_state`).
 
-For each child, `_rebase_branch` stashes a dirty worktree, runs `git rebase --no-reapply-cherry-picks --onto <parent> <fork>`, records `rev-parse <parent>` as the new fork commit on success, and pops the stash. Three git configs are explicitly disabled on every rebase invocation:
+For each child, `_rebase_branch` stashes a dirty worktree, runs `git rebase --no-reapply-cherry-picks --onto refs/heads/<parent> <fork>`, records `rev-parse refs/heads/<parent>` as the new fork commit on success, and pops the stash. Three git configs are explicitly disabled on every rebase invocation:
 
 - `rebase.updateRefs=false`: prevents git from relocating sibling local branches sitting on replayed commits; git-tree moves refs only through its own cascade.
 - `rebase.autoSquash=false` and `rebase.rebaseMerges=false`: prevent non-`pick` verbs (`fixup`, `label`, `merge`) from entering the rebase todo list, which `_is_interactive_rebase` uses to distinguish user-started interactive rebases from git-tree's own cascade.
@@ -46,7 +48,7 @@ Before resuming, `continue` checks ownership and verifies no unmerged files rema
 Detection works in two stages and skips any range containing merge commits:
 
 1. Collect the leading commits of `fork..branch` whose subjects match `fork..parent`, matching each parent commit at most once.
-2. Run `git cherry <parent> <last> <first>^` over that run and take only the leading commits marked `-` (patch-equivalent to a commit on `parent`), so a commit matching only by subject (such as a generic "wip" commit) is never falsely dropped.
+2. Run `git cherry refs/heads/<parent> <last> <first>^` over that run and take only the leading commits marked `-` (patch-equivalent to a commit on `parent`), so a commit matching only by subject (such as a generic "wip" commit) is never falsely dropped.
 
 If any copies are found, the last copy's SHA is the suggested `--fork` boundary. Fresh `propagate` and `rebase` runs refuse before rewriting with `ErrorKind.STALE_FORK` and per-branch `--fork` fixes (overridable with `--allow-stale-fork`), and the JSON forest query surfaces the boundary as `stale_fork`. `continue` skips stale-fork detection because the cascade's descendants were already checked before it started and a half-replayed range would misread; `rebase --fork` skips it for the named branch because the caller supplied its boundary explicitly, while still checking its descendants.
 

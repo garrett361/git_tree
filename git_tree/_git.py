@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from git_tree._errors import TreeError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import TextIO
 
 
@@ -120,6 +121,8 @@ def _merge_base(a: str, b: str) -> str:
 
 def _resolve_commit(rev: str) -> str:
     """Return the commit SHA for `rev`, or empty string if invalid; raise on git failure."""
+    if local_branch_exists(rev):
+        rev = _branch_ref(rev)
     proc = _run("git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", check=False)
     if proc.returncode == 0:
         return proc.stdout.strip()
@@ -240,10 +243,45 @@ def _gitlink_paths(commit: str, *, cwd: Path | str | None = None) -> list[str]:
 
 
 def _branch_ref(name: str) -> str:
-    """Return `refs/heads/<name>` when that local branch exists, else `name` unchanged."""
-    if local_branch_exists(name):
-        return f"refs/heads/{name}"
-    return name
+    return f"refs/heads/{name}"
+
+
+@dataclass(frozen=True)
+class _TreeConfig:
+    name: str
+    parent: str
+    fork_commit: str
+
+
+def _tree_config_for(
+    branch: str,
+    config: dict[str, dict[str, str]] | None = None,
+    exists: Callable[[str], bool] = local_branch_exists,
+) -> _TreeConfig:
+    """Resolve legacy heads/<name> keys and parent values only when no literal branch owns them."""
+    if config is None:
+        config = _all_branch_config()
+    name = branch
+    alias = f"heads/{branch}"
+    if (
+        not config.get(branch, {}).get("tree-parent-branch")
+        and config.get(alias, {}).get("tree-parent-branch")
+        and not exists(alias)
+    ):
+        name = alias
+    values = config.get(name, {})
+    parent = values.get("tree-parent-branch", "")
+    short = parent.removeprefix("heads/")
+    if short != parent and not exists(parent) and exists(short):
+        parent = short
+    return _TreeConfig(name, parent, values.get("tree-fork-commit", ""))
+
+
+def _tree_config() -> dict[str, _TreeConfig]:
+    branches = all_branch_names()
+    names = set(branches)
+    config = _all_branch_config()
+    return {b: _tree_config_for(b, config, names.__contains__) for b in branches}
 
 
 def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str:
@@ -251,7 +289,7 @@ def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str
     branch_ref = _branch_ref(branch)
     parent_ref = _branch_ref(parent)
     if stored is None:
-        stored = git("config", f"branch.{branch}.tree-fork-commit", check=False)
+        stored = _tree_config_for(branch).fork_commit
     if (
         stored
         and git_ok("rev-parse", "--verify", stored)
@@ -264,16 +302,21 @@ def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str
 
 
 def _set_fork_commit(branch: str, commit: str) -> None:
-    git("config", f"branch.{branch}.tree-fork-commit", commit)
+    git("config", f"branch.{_tree_config_for(branch).name}.tree-fork-commit", commit)
 
 
 def _get_tree_parent(branch: str) -> str:
     """Tree parent branch, or "" if unset."""
-    return git("config", f"branch.{branch}.tree-parent-branch", check=False)
+    return _tree_config_for(branch).parent
+
+
+def _set_tree_parent(branch: str, parent: str) -> None:
+    git("config", f"branch.{_tree_config_for(branch).name}.tree-parent-branch", parent)
 
 
 def _unset_tree_config(branch: str) -> None:
     """Remove all tree config for a branch: parent edge and fork commit."""
+    branch = _tree_config_for(branch).name
     for key in ("tree-parent-branch", "tree-fork-commit"):
         git("config", "--unset", f"branch.{branch}.{key}", check=False)
 
@@ -287,13 +330,14 @@ def _would_cycle(branch: str, new_parent: str) -> bool:
     directly so it works before the edge exists and even from an already-cyclic state;
     `seen` bounds the walk against a pre-existing cycle.
     """
+    config = _tree_config()
     node = new_parent
     seen: set[str] = set()
-    while node and node not in seen:
+    while node in config and node not in seen:
         if node == branch:
             return True
         seen.add(node)
-        node = _get_tree_parent(node)
+        node = config[node].parent
     return False
 
 
@@ -314,31 +358,38 @@ def _register_child(
     is_ancestor = git_ok("merge-base", "--is-ancestor", parent_ref, child_ref)
     if warn_if_not_descendant and not is_ancestor and base != git("rev-parse", parent_ref):
         print(f"Warning: '{child}' does not appear to descend from '{parent}'.", file=sys.stderr)
-    git("config", f"branch.{child}.tree-parent-branch", parent)
+    _set_tree_parent(child, parent)
     _set_fork_commit(child, base)
 
 
 def current_branch() -> str:
-    proc = _run("git", "rev-parse", "--abbrev-ref", "HEAD", check=False)
+    proc = _run("git", "branch", "--show-current", check=False)
     if proc.returncode != 0:
         stderr = proc.stderr.removesuffix("\n")
         raise TreeError(f"Could not determine the current branch.\n{stderr}")
     name = proc.stdout.removesuffix("\n")
-    if name == "HEAD":
-        # Detached HEAD: rev-parse --abbrev-ref prints the literal "HEAD".
-        # Don't let callers operate on (or write config for) a branch named HEAD.
+    if not name:
         raise TreeError("Not on a branch (detached HEAD).", code=4)
     return name
 
 
 def all_branch_names() -> list[str]:
     """All local branch names (refs/heads), in git's default ordering."""
-    return git_lines("for-each-ref", "--format=%(refname:short)", "refs/heads/")
+    return git_lines("for-each-ref", "--format=%(refname:strip=2)", "refs/heads/")
 
 
 def _branch_remote(branch: str) -> str:
     """The branch's configured remote (branch.<name>.remote), or "" if unset."""
-    return git("config", f"branch.{branch}.remote", check=False)
+    remote = git("config", f"branch.{branch}.remote", check=False)
+    if remote:
+        return remote
+    alias = f"heads/{branch}"
+    legacy = git("config", f"branch.{alias}.remote", check=False)
+    if not legacy or local_branch_exists(alias):
+        return ""
+    if any(bc.get("tree-parent-branch") == alias for bc in _all_branch_config().values()):
+        return legacy
+    return ""
 
 
 def _set_branch_remote(branch: str, remote: str) -> None:
@@ -515,7 +566,7 @@ def _foreign_rebase_reason(cwd: Path, parent: str | None) -> ForeignRebase | Non
     if not actual_onto:
         # `git am` records no base, so ownership is unknowable and git-tree keeps its hands off.
         return ForeignRebase.UNREADABLE_BASE
-    if not git_ok("merge-base", "--is-ancestor", actual_onto, parent):
+    if not git_ok("merge-base", "--is-ancestor", actual_onto, _branch_ref(parent)):
         return ForeignRebase.UNRELATED_BASE
     return None
 

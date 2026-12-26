@@ -21,6 +21,8 @@ def _ns(command: str = "branch", **kwargs: str) -> object:
 
 class TestBranch:
     def test_creates_branch_with_parent_config(self, repo: RepoHelper, tmp_path) -> None:
+        repo.git("tag", "main")
+        repo.commit("parent")
         head_before = repo.head
         cmd_branch(_ns(name="child", path=str(tmp_path / "wt-child")))
         graph = discover()
