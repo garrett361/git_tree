@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -209,6 +210,30 @@ def allow_file_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", "always")
+
+
+def _git_local_env_vars() -> tuple[str, ...]:
+    """Return every repository-locating environment variable git honors."""
+    clean_env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+    }
+    result = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        cwd=tempfile.gettempdir(),
+        capture_output=True,
+        text=True,
+        check=True,
+        env=clean_env,
+    )
+    return tuple(line for line in result.stdout.splitlines() if line)
+
+
+def pytest_configure() -> None:
+    """Scrub inherited repository-locating git variables from the test process environment."""
+    for var in _git_local_env_vars():
+        os.environ.pop(var, None)
 
 
 @pytest.fixture(scope="session")
