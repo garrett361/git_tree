@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import shlex
 import sys
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, assert_never
 
 from git_tree._errors import ErrorKind, TreeError
 from git_tree._git import (
@@ -24,6 +26,85 @@ from git_tree._render import _set_completer
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Sequence
+
+    from git_tree._graph import Graph
+
+
+class PushAction(StrEnum):
+    PUSH = "push"
+    NEW = "new"
+    STALE = "stale"
+    BLOCKED = "blocked"
+
+
+@dataclass(frozen=True)
+class PushFacts:
+    branch: str
+    parent: str | None = None
+    parent_tip: str | None = None
+    merge_base: str | None = None
+    has_remote_ref: bool = False
+    ahead: int | None = None
+
+
+@dataclass(frozen=True)
+class PushPlanItem:
+    branch: str
+    action: PushAction
+    ahead: int | None = None
+
+
+def plan_push(facts: Sequence[PushFacts]) -> list[PushPlanItem]:
+    """Decide each branch's push action from gathered git facts in topological order."""
+    in_scope = {f.branch for f in facts}
+    blocked: set[str] = set()
+    plan: list[PushPlanItem] = []
+    for f in facts:
+        parent_in_scope = f.parent is not None and f.parent in in_scope
+        if parent_in_scope and (f.merge_base is None or f.merge_base != f.parent_tip):
+            blocked.add(f.branch)
+            plan.append(PushPlanItem(f.branch, PushAction.STALE))
+        elif f.parent in blocked:
+            blocked.add(f.branch)
+            plan.append(PushPlanItem(f.branch, PushAction.BLOCKED))
+        elif not f.has_remote_ref and f.parent is None:
+            # Never-pushed root: no remote ref and no parent to count against, so an
+            # "ahead" number is meaningless (merge-base(b, b) is b -> a bogus 0). It's new.
+            plan.append(PushPlanItem(f.branch, PushAction.NEW))
+        else:
+            plan.append(PushPlanItem(f.branch, PushAction.PUSH, ahead=f.ahead or 0))
+    return plan
+
+
+def _gather_push_facts(push_set: Sequence[str], graph: Graph, root_remote: str) -> list[PushFacts]:
+    """Gather parent tips, merge-bases, remote refs, and ahead counts for `push_set`."""
+    in_scope = set(push_set)
+    facts: list[PushFacts] = []
+    for b in push_set:
+        branch_ref = _branch_ref(b)
+        parent = graph.parent_of.get(b)
+        parent_tip: str | None = None
+        merge_base: str | None = None
+        if parent and parent in in_scope:
+            merge_base = git("merge-base", _branch_ref(parent), branch_ref)
+            parent_tip = git("rev-parse", _branch_ref(parent))
+            if merge_base != parent_tip:
+                facts.append(PushFacts(b, parent, parent_tip, merge_base))
+                continue
+
+        remote_ref = f"refs/remotes/{root_remote}/{b}"
+        has_remote = git_ok("rev-parse", "--verify", remote_ref)
+        if has_remote:
+            ahead: int | None = len(git_lines("rev-list", f"{remote_ref}..{branch_ref}"))
+        elif parent:
+            if merge_base is None:
+                merge_base = git("merge-base", _branch_ref(parent), branch_ref)
+            ahead = len(git_lines("rev-list", f"{merge_base}..{branch_ref}"))
+        else:
+            ahead = None
+        facts.append(PushFacts(b, parent, parent_tip, merge_base, has_remote, ahead))
+    return facts
 
 
 def arguments(p: argparse.ArgumentParser) -> None:
@@ -89,58 +170,27 @@ def cmd_push(args: argparse.Namespace) -> dict:
 
     _require_common_history([(b, p) for b in push_set if (p := graph.parent_of.get(b))])
 
-    stale: set[str] = set()
-    ahead: dict[str, int] = {}
-    new_roots: set[str] = set()
+    plan = plan_push(_gather_push_facts(push_set, graph, root_remote))
 
-    for b in push_set:
-        branch_ref = _branch_ref(b)
-        parent = graph.parent_of.get(b)
-        if parent and b != branch:
-            merge_base = git("merge-base", _branch_ref(parent), branch_ref)
-            parent_tip = git("rev-parse", _branch_ref(parent))
-            if merge_base != parent_tip:
-                stale.add(b)
-                continue
-
-        remote_ref = f"refs/remotes/{root_remote}/{b}"
-        if git_ok("rev-parse", "--verify", remote_ref):
-            ahead[b] = len(git_lines("rev-list", f"{remote_ref}..{branch_ref}"))
-        elif parent:
-            base = git("merge-base", _branch_ref(parent), branch_ref)
-            ahead[b] = len(git_lines("rev-list", f"{base}..{branch_ref}"))
-        else:
-            # Never-pushed root: no remote ref and no parent to count against, so an
-            # "ahead" number is meaningless (merge-base(b, b) is b -> a bogus 0). It's new.
-            new_roots.add(b)
-
-    pushable = [b for b in push_set if b not in stale]
-
-    # A branch whose ancestor in this run is stale can't be pushed — its base
-    # wouldn't be on the remote. Propagate that through descendants (push_set is
-    # topological, parents before children) for an accurate preview.
-    blocked = set(stale)
-    for b in pushable:
-        if graph.parent_of.get(b) in blocked:
-            blocked.add(b)
-
-    to_push = [b for b in push_set if b not in blocked]
-    skipped = [
-        {"branch": b, "reason": "stale" if b in stale else "ancestor_not_pushed"}
-        for b in push_set
-        if b in blocked
-    ]
-
+    to_push: list[str] = []
+    skipped: list[dict[str, str]] = []
     print(f"Pushing to {root_remote} (--force-with-lease):", file=sys.stderr)
-    for b in push_set:
-        if b in stale:
-            print(f"  '{b}'  (stale - run propagate first)", file=sys.stderr)
-        elif b in blocked:
-            print(f"  '{b}'  (skipped - ancestor not pushed)", file=sys.stderr)
-        elif b in new_roots:
-            print(f"  '{b}'  (new)", file=sys.stderr)
-        else:
-            print(f"  '{b}'  [{ahead.get(b, 0)} ahead]", file=sys.stderr)
+    for item in plan:
+        match item.action:
+            case PushAction.STALE:
+                skipped.append({"branch": item.branch, "reason": "stale"})
+                print(f"  '{item.branch}'  (stale - run propagate first)", file=sys.stderr)
+            case PushAction.BLOCKED:
+                skipped.append({"branch": item.branch, "reason": "ancestor_not_pushed"})
+                print(f"  '{item.branch}'  (skipped - ancestor not pushed)", file=sys.stderr)
+            case PushAction.NEW:
+                to_push.append(item.branch)
+                print(f"  '{item.branch}'  (new)", file=sys.stderr)
+            case PushAction.PUSH:
+                to_push.append(item.branch)
+                print(f"  '{item.branch}'  [{item.ahead} ahead]", file=sys.stderr)
+            case _:
+                assert_never(item.action)
     print(file=sys.stderr)
 
     if args.dry_run:
@@ -150,24 +200,34 @@ def cmd_push(args: argparse.Namespace) -> dict:
 
     results: list[tuple[str, str]] = []
     failed: list[str] = []
+    failed_blocked: set[str] = set()
     lease_rejected = False
-    for b in pushable:
-        # Skip if an ancestor in this run is stale or its push failed. Re-add b so
-        # the block cascades to its own descendants later in the loop.
-        if graph.parent_of.get(b) in blocked:
-            results.append((b, "skipped (ancestor not pushed)"))
-            blocked.add(b)
-            continue
-
-        res = git_echo("push", "--force-with-lease", "-u", root_remote, _branch_ref(b))
-        if res.returncode == 0:
-            results.append((b, "ok"))
-        else:
-            blocked.add(b)
-            failed.append(b)
-            if "stale info" in (res.stderr or ""):
-                lease_rejected = True  # the lease caught a remote that moved under us
-            results.append((b, "FAILED"))
+    for item in plan:
+        match item.action:
+            case PushAction.STALE:
+                continue
+            case PushAction.BLOCKED:
+                results.append((item.branch, "skipped (ancestor not pushed)"))
+            case PushAction.PUSH | PushAction.NEW:
+                # Skip if an ancestor's push failed. Re-add branch so
+                # the block cascades to its own descendants later in the loop.
+                if graph.parent_of.get(item.branch) in failed_blocked:
+                    results.append((item.branch, "skipped (ancestor not pushed)"))
+                    failed_blocked.add(item.branch)
+                    continue
+                res = git_echo(
+                    "push", "--force-with-lease", "-u", root_remote, _branch_ref(item.branch)
+                )
+                if res.returncode == 0:
+                    results.append((item.branch, "ok"))
+                else:
+                    failed_blocked.add(item.branch)
+                    failed.append(item.branch)
+                    if "stale info" in (res.stderr or ""):
+                        lease_rejected = True  # the lease caught a remote that moved under us
+                    results.append((item.branch, "FAILED"))
+            case _:
+                assert_never(item.action)
 
     print(file=sys.stderr)
     print("Results:", file=sys.stderr)

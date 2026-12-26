@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from git_tree._cmd_push import cmd_push
+from git_tree._cmd_push import PushAction, PushFacts, PushPlanItem, cmd_push, plan_push
 from git_tree._errors import TreeError
 from git_tree.cli import main
 
@@ -328,6 +328,43 @@ class TestPush:
         assert "refs/heads/b" not in remote
         assert "refs/heads/c" not in remote
 
+    def test_stale_branch_with_missing_remote_object_still_pushes_sibling(
+        self, repo: RepoHelper, capsys, tmp_path
+    ) -> None:
+        repo.branch("stale-b", parent="main")
+        wt_b = repo.worktree("stale-b", str(tmp_path / "wt-stale-b"))
+        (wt_b / "b1.txt").write_text("b1")
+        repo.git("add", "b1.txt", cwd=wt_b)
+        repo.git("commit", "-m", "stale-b commit", cwd=wt_b)
+        repo.push("stale-b")
+
+        repo.commit("m2.txt", "m2", "advance main past stale-b")
+
+        repo.branch("healthy", parent="main")
+        wt_h = repo.worktree("healthy", str(tmp_path / "wt-healthy"))
+        (wt_h / "h1.txt").write_text("h1")
+        repo.git("add", "h1.txt", cwd=wt_h)
+        repo.git("commit", "-m", "healthy commit", cwd=wt_h)
+
+        missing_oid = "1" * 40
+        ref_file = repo.work / ".git" / "refs" / "remotes" / "origin" / "stale-b"
+        ref_file.write_text(f"{missing_oid}\n")
+        assert repo.git("rev-parse", "--verify", "refs/remotes/origin/stale-b") == missing_oid
+
+        expected = {
+            "command": "push",
+            "ok": True,
+            "branches": ["main", "healthy"],
+            "skipped": [{"branch": "stale-b", "reason": "stale"}],
+        }
+        main(["push", "--dry-run", "--json"])
+        assert json.loads(capsys.readouterr().out) == expected
+
+        main(["push", "-y", "--json"])
+        assert json.loads(capsys.readouterr().out) == expected
+        remote = repo.git("ls-remote", "--heads", str(repo.origin))
+        assert "refs/heads/healthy" in remote
+
     def test_force_with_lease_blocks_clobber(self, repo: RepoHelper, monkeypatch, tmp_path) -> None:
         """A teammate commit on origin must not be clobbered: we intentionally do
         not fetch, so the lease rejects the force-push."""
@@ -483,3 +520,141 @@ class TestPushBranchArgument:
         assert exc.value.message == "Branch 'solo' is not a tree-branch."
         assert exc.value.code == 5
         assert "refs/heads/solo" not in repo.git("ls-remote", "--heads", str(repo.origin))
+
+
+class TestPlanPush:
+    def test_unpushed_root_is_new_and_children_push_with_counts(self) -> None:
+        plan = plan_push(
+            [
+                PushFacts(branch="base", has_remote_ref=False, ahead=None),
+                PushFacts(
+                    branch="child",
+                    parent="base",
+                    parent_tip="aaa",
+                    merge_base="aaa",
+                    has_remote_ref=False,
+                    ahead=2,
+                ),
+            ]
+        )
+
+        assert plan == [
+            PushPlanItem("base", PushAction.NEW, ahead=None),
+            PushPlanItem("child", PushAction.PUSH, ahead=2),
+        ]
+
+    def test_pushed_root_reports_push_with_ahead_count(self) -> None:
+        plan = plan_push([PushFacts(branch="main", has_remote_ref=True, ahead=0)])
+        assert plan == [PushPlanItem("main", PushAction.PUSH, ahead=0)]
+
+    def test_starting_branch_ignores_out_of_scope_parent_staleness(self) -> None:
+        plan = plan_push(
+            [
+                PushFacts(
+                    branch="a",
+                    parent="main",
+                    parent_tip="new_main",
+                    merge_base="old_main",
+                    has_remote_ref=False,
+                    ahead=3,
+                ),
+                PushFacts(
+                    branch="b",
+                    parent="a",
+                    parent_tip="a_tip",
+                    merge_base="a_tip",
+                    has_remote_ref=True,
+                    ahead=1,
+                ),
+            ]
+        )
+
+        assert plan == [
+            PushPlanItem("a", PushAction.PUSH, ahead=3),
+            PushPlanItem("b", PushAction.PUSH, ahead=1),
+        ]
+
+    def test_stale_middle_branch_blocks_descendants_not_siblings(self) -> None:
+        plan = plan_push(
+            [
+                PushFacts(branch="main", has_remote_ref=True, ahead=1),
+                PushFacts(
+                    branch="a",
+                    parent="main",
+                    parent_tip="m1",
+                    merge_base="m1",
+                    has_remote_ref=True,
+                    ahead=2,
+                ),
+                PushFacts(
+                    branch="b",
+                    parent="a",
+                    parent_tip="a2",
+                    merge_base="a1",
+                    has_remote_ref=False,
+                    ahead=1,
+                ),
+                PushFacts(
+                    branch="sibling",
+                    parent="a",
+                    parent_tip="a2",
+                    merge_base="a2",
+                    has_remote_ref=False,
+                    ahead=4,
+                ),
+                PushFacts(
+                    branch="c",
+                    parent="b",
+                    parent_tip="b1",
+                    merge_base="b1",
+                    has_remote_ref=False,
+                    ahead=1,
+                ),
+                PushFacts(
+                    branch="d",
+                    parent="c",
+                    parent_tip="c1",
+                    merge_base="c1",
+                    has_remote_ref=False,
+                    ahead=1,
+                ),
+            ]
+        )
+
+        assert plan == [
+            PushPlanItem("main", PushAction.PUSH, ahead=1),
+            PushPlanItem("a", PushAction.PUSH, ahead=2),
+            PushPlanItem("b", PushAction.STALE, ahead=None),
+            PushPlanItem("sibling", PushAction.PUSH, ahead=4),
+            PushPlanItem("c", PushAction.BLOCKED, ahead=None),
+            PushPlanItem("d", PushAction.BLOCKED, ahead=None),
+        ]
+
+    def test_stale_descendant_under_stale_parent_reports_stale(self) -> None:
+        plan = plan_push(
+            [
+                PushFacts(branch="main", has_remote_ref=True, ahead=1),
+                PushFacts(
+                    branch="a",
+                    parent="main",
+                    parent_tip="m2",
+                    merge_base="m1",
+                    has_remote_ref=False,
+                    ahead=1,
+                ),
+                PushFacts(
+                    branch="b",
+                    parent="a",
+                    parent_tip="a2",
+                    merge_base="a1",
+                    has_remote_ref=False,
+                    ahead=1,
+                ),
+            ]
+        )
+
+        assert plan == [
+            PushPlanItem("main", PushAction.PUSH, ahead=1),
+            PushPlanItem("a", PushAction.STALE, ahead=None),
+            PushPlanItem("b", PushAction.STALE, ahead=None),
+        ]
