@@ -29,14 +29,14 @@ uv tool install git+https://github.com/garrett361/git_tree   # or editable: uv t
 
 This puts `git-tree` on PATH in an isolated venv; git auto-discovers it as `git tree`. Upgrade later with `uv tool upgrade git-tree`.
 
-Optional one-time setup for the man page (so `git tree --help` works; otherwise use `git tree -h`) and the bundled [Agent Skills](https://agentskills.io):
+Optional one-time setup for the man page (so `git tree --help` works; otherwise use `git tree -h`) and the bundled `git-tree` [Agent Skill](https://agentskills.io):
 
 ```sh
 git tree install manpage     # writes ~/.local/share/man/man1/git-tree.1
-git tree install skills      # symlinks bundled skills into ~/.claude/skills and ~/.agents/skills
+git tree install skills      # symlinks the bundled git-tree skill into ~/.claude/skills and ~/.agents/skills
 ```
 
-Run `git tree skills` to list the bundled skills and their destinations. Skills install at user scope (every repo) as symlinks and refuse to overwrite paths git-tree did not create.
+git-tree bundles one `git-tree` skill organized into topic files. Run `git tree skills` to check its install state across destinations. `git tree install skills` installs at user scope (every repo) as symlinks, refuses to overwrite paths git-tree did not create, and removes git-tree's own retired skill links after a successful install.
 
 ## Commands
 

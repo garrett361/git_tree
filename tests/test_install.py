@@ -8,14 +8,7 @@ import pytest
 from git_tree._skills import RETIRED_SKILLS, _bundled_skills, _retired_skill_entries
 from git_tree.cli import main
 
-SKILL_NAMES = {
-    "git-tree-land",
-    "git-tree-doctor",
-    "git-tree-propagate",
-    "git-tree-plan",
-    "git-tree-plan-impl",
-    "git-tree-stack-prs",
-}
+SKILL_NAMES = {"git-tree"}
 
 
 def _foreign_skill(path: Path) -> None:
@@ -24,9 +17,7 @@ def _foreign_skill(path: Path) -> None:
     (path / "SKILL.md").write_text("---\nname: someone-elses\ndescription: not ours\n---\n\nhi\n")
 
 
-def _bundle_single_skill(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str = "git-tree"
-) -> Path:
+def _bundle_skill(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str) -> Path:
     """Stub `_bundled_skills` to expose one bundled skill at `name`."""
     source = tmp_path / "pkg" / "git_tree" / "skills" / name
     source.mkdir(parents=True)
@@ -135,7 +126,7 @@ class TestSkillOwnership:
 
 class TestRefusesToClobber:
     def test_foreign_entry_is_refused(self, capsys, tmp_path) -> None:
-        foreign = tmp_path / "git-tree-land"
+        foreign = tmp_path / "git-tree"
         _foreign_skill(foreign)
         with pytest.raises(SystemExit) as exc:
             main(["install", "skills", "--dir", str(tmp_path)])
@@ -145,7 +136,7 @@ class TestRefusesToClobber:
         assert str(foreign) in captured.err
 
     def test_foreign_entry_refusal_emits_precondition_json_envelope(self, capsys, tmp_path) -> None:
-        foreign = tmp_path / "git-tree-land"
+        foreign = tmp_path / "git-tree"
         _foreign_skill(foreign)
         with pytest.raises(SystemExit) as exc:
             main(["install", "skills", "--dir", str(tmp_path), "--json"])
@@ -161,45 +152,54 @@ class TestRefusesToClobber:
         _foreign_skill(elsewhere)
         dest_dir = tmp_path / "dest"
         dest_dir.mkdir()
-        (dest_dir / "git-tree-land").symlink_to(elsewhere, target_is_directory=True)
+        (dest_dir / "git-tree").symlink_to(elsewhere, target_is_directory=True)
         with pytest.raises(SystemExit) as exc:
             main(["install", "skills", "--dir", str(dest_dir)])
         assert exc.value.code == 4
-        assert (dest_dir / "git-tree-land").resolve() == elsewhere.resolve()
+        assert (dest_dir / "git-tree").resolve() == elsewhere.resolve()
 
-    def test_nothing_is_written_when_one_destination_conflicts(self, tmp_path) -> None:
-        foreign = tmp_path / "git-tree-land"
+    def test_nothing_is_written_when_one_destination_conflicts(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        foreign = tmp_path / ".agents/skills/git-tree"
         _foreign_skill(foreign)
         original = (foreign / "SKILL.md").read_text()
         with pytest.raises(SystemExit):
-            main(["install", "skills", "--dir", str(tmp_path)])
+            main(["install", "skills"])
         assert (foreign / "SKILL.md").read_text() == original
-        assert not (tmp_path / "git-tree-doctor").exists()
+        assert not (tmp_path / ".claude/skills/git-tree").exists()
 
 
 class TestRetireSkills:
-    def test_removes_dangling_and_live_retired_links(self, capsys, monkeypatch, tmp_path) -> None:
-        bundled = _bundle_single_skill(monkeypatch, tmp_path)
+    def test_retires_all_six_old_skill_links(self, capsys, tmp_path) -> None:
+        assert set(RETIRED_SKILLS) == {
+            "git-tree-doctor",
+            "git-tree-land",
+            "git-tree-plan",
+            "git-tree-plan-impl",
+            "git-tree-propagate",
+            "git-tree-stack-prs",
+        }
+        assert RETIRED_SKILLS.isdisjoint(SKILL_NAMES)
         dest_dir = tmp_path / "dest"
-        dangling = _git_tree_link(dest_dir, "git-tree-land", tmp_path / "gone", exists=False)
-        live = _git_tree_link(dest_dir, "git-tree-doctor", tmp_path / "old", exists=True)
+        links = [
+            _git_tree_link(dest_dir, name, tmp_path / "old", exists=(idx % 2 == 0))
+            for idx, name in enumerate(sorted(RETIRED_SKILLS))
+        ]
 
         main(["install", "skills", "--dir", str(dest_dir)])
         captured = capsys.readouterr()
 
         assert captured.out == ""
-        assert (dest_dir / bundled.name).resolve() == bundled.resolve()
-        assert not dangling.is_symlink()
-        assert not live.is_symlink()
+        for source in _bundled_skills():
+            assert (dest_dir / source.name).resolve() == source.resolve()
+        for link in links:
+            assert not link.is_symlink()
         removed_lines = [line for line in captured.err.splitlines() if line.startswith("Removed ")]
-        assert len(removed_lines) == 2
-        assert any(str(dangling) in line for line in removed_lines)
-        assert any(str(live) in line for line in removed_lines)
+        assert len(removed_lines) == len(RETIRED_SKILLS)
+        for link in links:
+            assert any(str(link) in line for line in removed_lines)
 
-    def test_json_envelope_stays_bare_when_retiring_links(
-        self, capsys, monkeypatch, tmp_path
-    ) -> None:
-        _bundle_single_skill(monkeypatch, tmp_path)
+    def test_json_envelope_stays_bare_when_retiring_links(self, capsys, tmp_path) -> None:
         dest_dir = tmp_path / "dest"
         retired = _git_tree_link(dest_dir, "git-tree-land", tmp_path / "gone", exists=False)
 
@@ -211,9 +211,8 @@ class TestRetireSkills:
         assert str(retired) in captured.err
 
     def test_keeps_unknown_git_tree_shaped_links_and_renamed_aliases(
-        self, capsys, monkeypatch, tmp_path
+        self, capsys, tmp_path
     ) -> None:
-        _bundle_single_skill(monkeypatch, tmp_path)
         dest_dir = tmp_path / "dest"
         unknown = _git_tree_link(dest_dir, "git-tree-other", tmp_path / "old", exists=True)
         alias = _git_tree_link(
@@ -233,9 +232,8 @@ class TestRetireSkills:
         assert str(alias) not in captured.err
 
     def test_keeps_retired_name_link_pointing_at_different_skill_or_indirect_target(
-        self, monkeypatch, tmp_path
+        self, tmp_path
     ) -> None:
-        _bundle_single_skill(monkeypatch, tmp_path)
         dest_dir = tmp_path / "dest"
         mismatched = _git_tree_link(
             dest_dir, "git-tree-land", tmp_path / "old", "git-tree-doctor", exists=True
@@ -258,9 +256,8 @@ class TestRetireSkills:
         assert indirect.readlink() == indirect_target
 
     def test_keeps_and_reports_foreign_directory_or_symlink_with_retired_name(
-        self, capsys, monkeypatch, tmp_path
+        self, capsys, tmp_path
     ) -> None:
-        _bundle_single_skill(monkeypatch, tmp_path)
         dest_dir = tmp_path / "dest"
         foreign_dir = dest_dir / "git-tree-land"
         _foreign_skill(foreign_dir)
@@ -290,13 +287,12 @@ class TestRetireSkills:
     def test_conflict_in_second_destination_leaves_both_unchanged(
         self, capsys, monkeypatch, tmp_path
     ) -> None:
-        bundled = _bundle_single_skill(monkeypatch, tmp_path)
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         first = tmp_path / ".claude/skills"
         second = tmp_path / ".agents/skills"
         first_retired = _git_tree_link(first, "git-tree-land", tmp_path / "old", exists=False)
         second_retired = _git_tree_link(second, "git-tree-land", tmp_path / "old", exists=False)
-        conflict = second / bundled.name
+        conflict = second / "git-tree"
         _foreign_skill(conflict)
         conflict_text = (conflict / "SKILL.md").read_text()
 
@@ -307,15 +303,14 @@ class TestRetireSkills:
         assert exc.value.code == 4
         assert first_retired.is_symlink()
         assert second_retired.is_symlink()
-        assert not (first / bundled.name).is_symlink()
-        assert not (first / bundled.name).exists()
+        assert not (first / "git-tree").is_symlink()
+        assert not (first / "git-tree").exists()
         assert (conflict / "SKILL.md").read_text() == conflict_text
         assert "Removed" not in captured.err
 
     def test_write_failure_in_second_destination_removes_nothing_anywhere(
         self, capsys, monkeypatch, tmp_path
     ) -> None:
-        _bundle_single_skill(monkeypatch, tmp_path)
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         first = tmp_path / ".claude/skills"
         first_retired = _git_tree_link(first, "git-tree-land", tmp_path / "old", exists=False)
@@ -330,7 +325,6 @@ class TestRetireSkills:
         assert "Removed" not in captured.err
 
     def test_dir_flag_isolates_retirement_to_that_directory(self, monkeypatch, tmp_path) -> None:
-        bundled = _bundle_single_skill(monkeypatch, tmp_path)
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         claude_link = _git_tree_link(
             tmp_path / ".claude/skills", "git-tree-land", tmp_path / "old", exists=False
@@ -344,16 +338,16 @@ class TestRetireSkills:
         main(["install", "skills", "--dir", str(custom)])
 
         assert not custom_link.is_symlink()
-        assert (custom / bundled.name).resolve() == bundled.resolve()
+        for source in _bundled_skills():
+            assert (custom / source.name).resolve() == source.resolve()
         assert claude_link.is_symlink()
         assert agents_link.is_symlink()
-        assert not (tmp_path / ".claude/skills" / bundled.name).exists()
-        assert not (tmp_path / ".agents/skills" / bundled.name).exists()
+        assert not (tmp_path / ".claude/skills/git-tree").exists()
+        assert not (tmp_path / ".agents/skills/git-tree").exists()
 
     def test_default_install_retires_links_in_both_harness_directories(
         self, capsys, monkeypatch, tmp_path
     ) -> None:
-        bundled = _bundle_single_skill(monkeypatch, tmp_path)
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         claude_link = _git_tree_link(
             tmp_path / ".claude/skills", "git-tree-land", tmp_path / "old", exists=False
@@ -367,15 +361,15 @@ class TestRetireSkills:
 
         assert not claude_link.is_symlink()
         assert not agents_link.is_symlink()
-        assert (tmp_path / ".claude/skills" / bundled.name).resolve() == bundled.resolve()
-        assert (tmp_path / ".agents/skills" / bundled.name).resolve() == bundled.resolve()
+        for source in _bundled_skills():
+            assert (tmp_path / ".claude/skills" / source.name).resolve() == source.resolve()
+            assert (tmp_path / ".agents/skills" / source.name).resolve() == source.resolve()
         removed_lines = [line for line in captured.err.splitlines() if line.startswith("Removed ")]
         assert len(removed_lines) == 2
 
     def test_rechecks_ownership_before_unlink_when_replaced_after_discovery(
         self, capsys, monkeypatch, tmp_path
     ) -> None:
-        _bundle_single_skill(monkeypatch, tmp_path)
         dest_dir = tmp_path / "dest"
         retired = _git_tree_link(dest_dir, "git-tree-land", tmp_path / "old", exists=False)
         elsewhere = tmp_path / "elsewhere"
@@ -398,19 +392,19 @@ class TestRetireSkills:
         assert f"Kept {retired.name} at {retired}" in captured.err
         assert "Removed" not in captured.err
 
-    def test_nothing_is_removed_while_names_are_still_bundled(self, capsys, tmp_path) -> None:
-        assert RETIRED_SKILLS == SKILL_NAMES
+    def test_retired_name_is_not_removed_if_currently_bundled(
+        self, capsys, monkeypatch, tmp_path
+    ) -> None:
+        bundled = _bundle_skill(monkeypatch, tmp_path, "git-tree-land")
         dest_dir = tmp_path / "dest"
-        for name in SKILL_NAMES:
-            _git_tree_link(dest_dir, name, tmp_path / "old", exists=False)
+        _git_tree_link(dest_dir, "git-tree-land", tmp_path / "old", exists=False)
 
         main(["install", "skills", "--dir", str(dest_dir)])
         captured = capsys.readouterr()
 
-        for source in _bundled_skills():
-            dest = dest_dir / source.name
-            assert dest.is_symlink()
-            assert dest.resolve() == source.resolve()
+        dest = dest_dir / "git-tree-land"
+        assert dest.is_symlink()
+        assert dest.resolve() == bundled.resolve()
         assert "Removed" not in captured.err
         assert "Kept" not in captured.err
 
@@ -529,7 +523,6 @@ class TestInstallUsage:
     def test_empty_dir_exits_2_without_writing_to_default_dirs(
         self, target: str, extra: list[str], capsys, monkeypatch, tmp_path
     ) -> None:
-        _bundle_single_skill(monkeypatch, tmp_path)
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         claude_retired = _git_tree_link(
             tmp_path / ".claude/skills", "git-tree-land", tmp_path / "old", exists=False

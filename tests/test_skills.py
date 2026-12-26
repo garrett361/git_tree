@@ -4,24 +4,15 @@ import argparse
 import json
 import re
 import shlex
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
-from git_tree._skills import _bundled_skills
+from git_tree._skills import RETIRED_SKILLS, _bundled_skills
 from git_tree.cli import _build_parser, main
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-SKILL_NAMES = {
-    "git-tree-land",
-    "git-tree-doctor",
-    "git-tree-propagate",
-    "git-tree-plan",
-    "git-tree-plan-impl",
-    "git-tree-stack-prs",
-}
+SKILL_NAMES = {"git-tree"}
+FORBIDDEN_OUTSIDE_SKILLS = ("pr-description", "handoff")
 
 
 class TestSkillsListing:
@@ -44,15 +35,16 @@ class TestSkillsListing:
         assert {d["state"] for d in after["destinations"]} == {"installed"}
         assert {d["skill"] for d in after["destinations"]} == SKILL_NAMES
 
-    def test_listing_reports_foreign_entry(self, capsys, tmp_path) -> None:
-        foreign = tmp_path / "git-tree-land"
-        foreign.mkdir()
-        main(["--json", "skills", "--dir", str(tmp_path)])
+    def test_listing_reports_foreign_entry(self, capsys, monkeypatch, tmp_path) -> None:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        foreign = tmp_path / ".claude/skills/git-tree"
+        foreign.mkdir(parents=True)
+        main(["--json", "skills"])
         data = json.loads(capsys.readouterr().out)
         assert set(data) == {"command", "ok", "skills", "destinations"}
-        states = {d["skill"]: d["state"] for d in data["destinations"]}
-        assert states["git-tree-land"] == "occupied"
-        assert states["git-tree-doctor"] == "not_installed"
+        states = {d["path"]: d["state"] for d in data["destinations"]}
+        assert states[str(foreign)] == "occupied"
+        assert states[str(tmp_path / ".agents/skills/git-tree")] == "not_installed"
 
     def test_human_listing_points_to_install_skills(self, capsys, tmp_path) -> None:
         main(["skills", "--dir", str(tmp_path)])
@@ -87,25 +79,56 @@ class TestBundledContent:
             assert len(front["description"]) <= 1024
 
     def test_documented_commands_parse(self) -> None:
-        """Every `git tree ...` in the shipped skills must still be a real invocation.
-
-        Same motivation as the generated-completions tests: instructions that ship to another
-        machine must not outlive a renamed flag or subcommand.
-        """
+        """Every `git tree ...` invocation across all bundled markdown files parses."""
         parser = _build_parser()
         sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         valid = set(sub.choices)
         found = 0
         for source in _bundled_skills():
-            for argv in _invocations(source / "SKILL.md"):
-                found += 1
-                if not argv[0].startswith("-"):
-                    assert argv[0] in valid, f"{source.name}: unknown subcommand {argv[0]}"
-                if len(argv) == 1:
-                    continue  # a bare mention of the command, not a full invocation
-                _, unknown = parser.parse_known_args(argv)
-                assert unknown == [], f"{source.name}: unrecognized {unknown} in {argv}"
+            for md in sorted(source.glob("*.md")):
+                found += _assert_documented_commands_parse(md, parser, valid)
         assert found > 10
+
+    def test_indented_fence_invalid_command_is_caught(self, tmp_path: Path) -> None:
+        """Indented fenced code blocks are parsed so invalid invocations cannot escape."""
+        md = tmp_path / "topic.md"
+        md.write_text(
+            "1. Run:\n\n   ```sh\n   git tree branch <path> <name> --not-a-real-flag\n   ```\n"
+        )
+        parser = _build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        valid = set(sub.choices)
+        assert _invocations(md) == [["branch", "<path>", "<name>", "--not-a-real-flag"]]
+        with pytest.raises(AssertionError, match="--not-a-real-flag"):
+            _assert_documented_commands_parse(md, parser, valid)
+
+    def test_router_and_topic_references_resolve(self) -> None:
+        """Router lists every topic file and every cross-topic reference resolves."""
+        for source in _bundled_skills():
+            all_md = {p.name for p in source.glob("*.md")}
+            topics = all_md - {"SKILL.md"}
+            assert topics, f"{source.name}: expected topic files alongside SKILL.md"
+            router_text = (source / "SKILL.md").read_text()
+            router_refs = {
+                m.group(1) for m in re.finditer(r"\b([A-Za-z0-9_-]+\.md)\b", router_text)
+            }
+            assert router_refs == topics
+            for md in sorted(source.glob("*.md")):
+                for ref in re.findall(r"\b([A-Za-z0-9_-]+\.md)\b", md.read_text()):
+                    assert ref in all_md, f"{md.name}: broken markdown reference {ref}"
+
+    def test_bundled_files_avoid_dashes_and_foreign_or_retired_skill_names(self) -> None:
+        """No bundled skill file uses em/en dashes, outside skill names, or retired names."""
+        for source in _bundled_skills():
+            for md in sorted(source.glob("*.md")):
+                text = md.read_text()
+                assert "\u2014" not in text, f"{md.name}: contains em dash"
+                assert "\u2013" not in text, f"{md.name}: contains en dash"
+                lower = text.lower()
+                for forbidden in FORBIDDEN_OUTSIDE_SKILLS:
+                    assert forbidden not in lower, f"{md.name}: references {forbidden}"
+                for retired in RETIRED_SKILLS:
+                    assert retired not in text, f"{md.name}: references retired skill {retired}"
 
 
 def _frontmatter(skill_md: Path) -> dict[str, str]:
@@ -121,6 +144,29 @@ def _frontmatter(skill_md: Path) -> dict[str, str]:
     raise AssertionError(f"{skill_md} frontmatter is unterminated")
 
 
+def _assert_documented_commands_parse(
+    md: Path, parser: argparse.ArgumentParser, valid: set[str]
+) -> int:
+    """Assert every `git tree ...` invocation in `md` parses, returning the count checked."""
+    invocations = _invocations(md)
+    for argv in invocations:
+        is_help_meta = (
+            len(argv) == 2
+            and argv[0].startswith("<")
+            and argv[0].endswith(">")
+            and argv[1] in {"-h", "--help"}
+        )
+        if is_help_meta:
+            continue
+        if not argv[0].startswith("-"):
+            assert argv[0] in valid, f"{md.name}: unknown subcommand {argv[0]}"
+        if len(argv) == 1 or argv[1:] in (["-h"], ["--help"]):
+            continue
+        _, unknown = parser.parse_known_args(argv)
+        assert unknown == [], f"{md.name}: unrecognized {unknown} in {argv}"
+    return len(invocations)
+
+
 def _invocations(skill_md: Path) -> list[list[str]]:
     """Every `git tree ...` command in a skill, as argv without the `git tree` prefix.
 
@@ -131,7 +177,7 @@ def _invocations(skill_md: Path) -> list[list[str]]:
     raw = [m.group(1) for m in re.finditer(r"`git tree ([^`\n]+)`", text)]
     in_fence = False
     for line in text.splitlines():
-        if line.startswith("```"):
+        if line.lstrip().startswith("```"):
             in_fence = not in_fence
         elif in_fence:
             _, sep, rest = line.partition("git tree ")

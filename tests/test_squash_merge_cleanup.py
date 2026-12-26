@@ -35,7 +35,7 @@ def _commit(repo: RepoHelper, wt: Path, filename: str, content: str, message: st
 
 
 class TestSquashMergeCleanup:
-    """The protocol shipped as `git_tree/skills/git-tree-land/SKILL.md`: after B is squash-merged
+    """The protocol shipped as `git_tree/skills/git-tree/land.md`: after B is squash-merged
     into its parent, rebase each of B's children onto that parent (naming the child), then drop
     the now-childless B. Uses only existing commands (rebase + continue + remove).
 
