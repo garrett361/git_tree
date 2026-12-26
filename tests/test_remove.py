@@ -546,8 +546,10 @@ def test_broken_descendant_preview(repo, pointer):
     refusal = subprocess.run(cmd, capture_output=True)
     assert refusal.returncode == 4
     assert b"Cannot verify git status" in refusal.stderr
-    if pointer.startswith(b"gitdir: "):
-        assert pointer.removeprefix(b"gitdir: ").rstrip(b"\n") in refusal.stderr
+    assert os.fsencode(child) in refusal.stderr
+    if b"\xff" in pointer:
+        assert b"\\udcff" not in refusal.stderr
+        assert b"\\xff" not in refusal.stderr
     assert (child / "notes").read_text() == "unsaved"
     assert parent.exists()
     assert discover().parent_of == {"A": "main", "B": "A"}
