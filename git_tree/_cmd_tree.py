@@ -19,28 +19,22 @@ def cmd_tree(args: argparse.Namespace) -> dict | None:
     current = git("branch", "--show-current", check=False) or None
     if args.json:
         snapshots = _hydrate(graph, list(graph.branches), include_json=True)
-        # Always the full forest, regardless of current branch or --all: an agent querying
-        # state usually isn't "on" a tree branch, and JSON has no clutter cost. Returned (not
-        # printed) so main() wraps it in the envelope and writes it to the real stdout.
         return _tree_json(graph, snapshots=snapshots, current=current)
 
     all_roots = roots(graph)
     if args.all:
-        # A root is a tree-branch with children but no tracked parent; show every one,
-        # including stacks whose base isn't main (otherwise invisible).
-        to_show = all_roots
+        roots_to_show = all_roots
     elif current and (current in graph.parent_of or current in graph.children_of):
-        # Default: just the tree containing the current branch.
-        to_show = [root_of(graph, current)]
+        roots_to_show = [root_of(graph, current)]
     else:
-        to_show = []
+        roots_to_show = []
 
-    if to_show:
-        rendered = [b for r in to_show for b in (r, *graph.downstream_from(r))]
+    if roots_to_show:
+        rendered = [b for r in roots_to_show for b in (r, *graph.downstream_from(r))]
         snapshots = _hydrate(graph, rendered)
         blocks = [
             format_tree(graph, root=r, current=current, show_counts=True, snapshots=snapshots)
-            for r in to_show
+            for r in roots_to_show
         ]
         print("\n\n".join(blocks))
     elif not all_roots:

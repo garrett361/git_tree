@@ -101,9 +101,6 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     if not local_branch_exists(old_parent):
         raise TreeError(f"Old parent '{old_parent}' does not exist.", code=4)
 
-    # The target becomes branch's tree-parent, and tree-parents are always local branches
-    # (discover() flags any non-branch parent as orphaned). Reject a tag/commit/remote-tracking
-    # ref up front rather than writing an edge the next discover() would break.
     if not local_branch_exists(target):
         raise TreeError(
             f"Rebase target '{target}' is not a local branch; git-tree can only reparent onto "
@@ -149,12 +146,6 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
             f"Branch '{branch}' needs a worktree: git worktree add <path> {shlex.quote(branch)}",
             code=4,
         )
-    # Naming a branch reaches a state the current-branch form cannot: a mid-rebase worktree has a
-    # detached HEAD, so `current_branch()` fails there and `_resolve_cascade_branch` fires instead.
-    # Reached by name, the reparent below would commit and the rebase would then drive the
-    # in-progress rebase to completion, `--skip`ping past the very commits being replayed.
-    # `_require_clean_state` does not cover this: it admits a resolved git-tree mid-rebase as a
-    # resume point, by design.
     if _has_active_rebase(info.worktree):
         if (reason := _foreign_rebase_reason(info.worktree, old_parent)) is not None:
             phrase = _foreign_rebase_phrase(reason, old_parent)
@@ -173,11 +164,6 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
             branches=[branch],
         )
 
-    # Rewriting `branch` invalidates any rebase in progress below it: its base is about to stop
-    # being an ancestor of its parent, so the cascade would reach it and refuse it as a rebase
-    # git-tree did not start, with no way back to this state. `_require_ready` below admits such a
-    # rebase as a resume point, which is right for `continue` and wrong here, so refuse while it
-    # can still be finished, and before the reparent write.
     if stopped := _mid_rebase_branches(descendants, graph):
         lines = [f"Rebasing '{branch}' would invalidate a rebase already in progress below it:"]
         for d, wt in stopped:
@@ -197,12 +183,15 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
     if descendants and not args.no_descendants:
         _require_ready(descendants, graph, retry)
     if not args.allow_stale_fork:
-        # An explicit --fork is the user's answer for branch itself, so only descendants remain.
-        checked = [] if args.fork is not None else [branch]
+        branches_to_check = [] if args.fork is not None else [branch]
         if not args.no_descendants:
-            checked += descendants
+            branches_to_check += descendants
         _require_fresh_forks(
-            checked, graph, dry_run=args.dry_run, rebase_onto=(branch, target), rebase_flags=flags
+            branches_to_check,
+            graph,
+            dry_run=args.dry_run,
+            rebase_onto=(branch, target),
+            rebase_flags=flags,
         )
 
     print(f"Rebasing onto '{target}':", file=sys.stderr)
@@ -236,14 +225,10 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
 
     auto_rerere = not args.no_auto_rerere
 
-    # Reparent + carry the remote BEFORE the rebase so a conflict leaves config pointing at
-    # the intended new parent. That makes a conflict resumable the same way any propagate conflict
-    # is: `git tree continue <branch>` (the reparent is already committed, so continue finishes
-    # branch's own rebase onto target, then cascades to descendants).
-    # Reparenting onto an out-of-tree target re-roots branch's tree; both roots come from the
-    # pre-rebase in-memory graph, which the config write doesn't perturb.
+    old_root = root_of(graph, branch)
+    new_root = root_of(graph, target)
     _set_tree_parent(branch, target)
-    _carry_remote_to_root(root_of(graph, branch), root_of(graph, target))
+    _carry_remote_to_root(old_root, new_root)
     r = _rebase_branch(
         branch, target, fork_point, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd
     )

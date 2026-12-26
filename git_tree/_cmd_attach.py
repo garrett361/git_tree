@@ -70,10 +70,6 @@ def cmd_attach(args: argparse.Namespace) -> None:
             raise TreeError("No other branches available.", code=4)
         parent = _select_one(candidates, prompt="Select parent> ", header="Choose parent branch")
 
-    # A tree-parent is always a local branch: discover() drops an edge whose parent is not one and
-    # reports the child as orphaned. Reject a tag, a remote-tracking ref, or a raw commit here
-    # rather than writing an edge that breaks on the next command. A typo lands here too, instead
-    # of reaching _register_child and being reported as "No common history".
     if not local_branch_exists(parent):
         raise TreeError(
             f"Target '{parent}' is not a local branch. Create it first, "

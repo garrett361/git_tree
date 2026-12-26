@@ -105,11 +105,8 @@ _KIND_BY_CODE = {
 }
 
 
-def _envelope(args: argparse.Namespace, data: dict | None = None) -> dict:
-    env = {"command": args.command or "tree", "ok": True}
-    if data:
-        env.update(data)  # flat merge: e.g. cmd_tree's forest keys become siblings
-    return env
+def _envelope(args: argparse.Namespace, payload: dict | None = None) -> dict:
+    return {"command": args.command or "tree", "ok": True, **(payload or {})}
 
 
 def _error_envelope(args: argparse.Namespace, err: TreeError) -> dict:
@@ -165,13 +162,7 @@ def _infer_command(raw_argv: list[str]) -> str:
 
 
 def _build_parser(*, json_command: str | None = None) -> argparse.ArgumentParser:
-    """Build the full argument parser. Sole source of truth for the command surface: `main`
-    dispatches on it (via each subparser's set_defaults(func=...)), and `_render_manpage`, `-h`,
-    and `_render_completions` (both shells) all derive from it. Subcommands come from `COMMANDS`,
-    which each handler populates via its own `@subcommand` decorator, so adding one means writing
-    that decorator and importing the module in `git_tree/__init__.py`; a value arg that should
-    complete branches or paths is tagged via `_set_completer(..., "git_heads")` (or
-    `"directories"`)."""
+    """Build the argument parser driving dispatch, `-h`, man page, and shell completions."""
     parser = _Parser(
         prog="git-tree",
         description=__doc__,
@@ -190,21 +181,18 @@ def _build_parser(*, json_command: str | None = None) -> argparse.ArgumentParser
     parser.add_argument("--json", action="store_true", help=json_help)
     parser.add_argument("--no-input", action="store_true", help=no_input_help)
     parser.add_argument("--version", action="version", version=f"git-tree {_version()}")
-    # Handler dispatch lives on the parser: the no-subcommand default is cmd_tree, and each
-    # dispatchable subparser overrides it via set_defaults(func=...) below. main() calls args.func.
     parser.set_defaults(func=cmd_tree)
-    # --no-input and --json are accepted both before a JSON-capable subcommand (top-level, above)
-    # and after it (via this shared parent). SUPPRESS on the parent copy means an absent flag
-    # leaves the top-level value intact instead of clobbering it with the subparser's default.
-    common = _Parser(add_help=False)
-    common.add_argument(
+    shared_json_flags = _Parser(add_help=False)
+    shared_json_flags.add_argument(
         "--no-input", action="store_true", default=argparse.SUPPRESS, help=no_input_help
     )
-    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=json_help)
+    shared_json_flags.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=json_help
+    )
     sub = parser.add_subparsers(dest="command")
 
     for spec in COMMANDS:
-        parents = [] if spec.name in _NON_JSON_COMMANDS else [common]
+        parents = [] if spec.name in _NON_JSON_COMMANDS else [shared_json_flags]
         p = sub.add_parser(
             spec.name,
             help=spec.help,
@@ -217,8 +205,6 @@ def _build_parser(*, json_command: str | None = None) -> argparse.ArgumentParser
         if spec.arguments is not None:
             spec.arguments(p)
 
-    # These two set no func: main() dispatches them by name before the args.func path, because
-    # they write non-envelope output to the real stdout and cmd_manpage needs the parser itself.
     completions_p = sub.add_parser(
         "completions",
         help="Emit shell completion script",
@@ -238,7 +224,7 @@ def _build_parser(*, json_command: str | None = None) -> argparse.ArgumentParser
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:  # explicit argv for tests
+def main(argv: list[str] | None = None) -> None:
     if argv is None:
         for stream in (sys.stdout, sys.stderr):
             if isinstance(stream, io.TextIOWrapper):

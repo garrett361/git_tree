@@ -11,6 +11,7 @@ from git_tree._errors import TreeError
 from git_tree._git import _branch_ref, git_echo_ok, git_ok
 from git_tree._graph import discover, warn_graph_diagnostics
 from git_tree._guards import (
+    _is_cwd_inside,
     _refuse_main_worktree,
     format_destruction_notices,
     inspect_worktree_hazards,
@@ -31,11 +32,7 @@ if TYPE_CHECKING:
 
 
 def _prunable_worktree_path(branch: str) -> Path | None:
-    """Path of a stale (prunable) worktree registration for `branch`, if any.
-
-    Its directory was deleted (rm -rf'd) without `git worktree prune`, so `discover()`
-    drops it and the branch looks worktree-less. `cmd_rebuild` uses this to point the user
-    at recovery rather than a bare "nothing to rebuild"."""
+    """Return the path of a prunable worktree registration for `branch`, or None."""
     for lines in _worktree_entries():
         if f"branch refs/heads/{branch}" not in lines:
             continue
@@ -113,18 +110,12 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
 
     wt_path = info.worktree
 
-    # Refuse if cwd is inside the target worktree
-    try:
-        cwd = Path.cwd().resolve()
-        wt = wt_path.resolve()
-        if cwd.is_relative_to(wt):
-            raise TreeError(
-                f"Cannot rebuild '{target}': your shell is inside its worktree ({wt_path}).\n"
-                f"cd to a different directory first.",
-                code=4,
-            )
-    except (OSError, ValueError):
-        pass  # cwd resolution failed; proceed anyway
+    if _is_cwd_inside(wt_path):
+        raise TreeError(
+            f"Cannot rebuild '{target}': your shell is inside its worktree ({wt_path}).\n"
+            f"cd to a different directory first.",
+            code=4,
+        )
 
     force = args.force
     worktree = inspect_removal_target(wt_path, target, force=force)
@@ -146,11 +137,9 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
             code=4,
         )
 
-    # The branch's committed .gitmodules is the reliable signal: the (possibly corrupted)
-    # worktree may be missing files, but the recreated one checks out the branch tip.
-    has_submodules = git_ok("cat-file", "-e", f"{_branch_ref(target)}:.gitmodules")
+    tip_has_gitmodules = git_ok("cat-file", "-e", f"{_branch_ref(target)}:.gitmodules")
     steps = ["Remove corrupted worktree", "Recreate worktree"]
-    if has_submodules:
+    if tip_has_gitmodules:
         steps.append("Initialize submodules")
     print(f"Rebuilding '{target}' at {wt_path}:", file=sys.stderr)
     for i, step in enumerate(steps, 1):
@@ -167,18 +156,18 @@ def cmd_rebuild(args: argparse.Namespace) -> None:
         return
 
     if not force:
-        late = inspect_worktree_hazards(wt_path)
-        if late.findings:
+        post_confirm_hazards = inspect_worktree_hazards(wt_path)
+        if post_confirm_hazards.findings:
             raise TreeError(
-                f"Cannot rebuild '{target}' after confirmation:\n{late.description}", code=4
+                f"Cannot rebuild '{target}' after confirmation:\n"
+                f"{post_confirm_hazards.description}",
+                code=4,
             )
         if _has_active_rebase_safe(wt_path):
             raise TreeError(f"Branch '{target}' has a rebase in progress in {wt_path}.", code=4)
     _force_remove_worktree(worktree)
     if not git_echo_ok("worktree", "add", str(wt_path), target):
         raise TreeError(f"Failed to recreate worktree at {wt_path}.")
-    # Rebuild exists to make submodule state healthy, so a failed init is a failed rebuild; don't
-    # claim "is healthy" over it.
     if not _init_submodules(wt_path):
         rebuild_cmd = shlex.join(["git", "tree", "rebuild", target])
         raise TreeError(

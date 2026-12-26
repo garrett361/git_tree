@@ -7,6 +7,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from git_tree._errors import ErrorKind, TreeError
@@ -35,10 +36,17 @@ from git_tree._worktree import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
     from git_tree._graph import Graph
     from git_tree._worktree import WorktreeStatus
+
+
+def _is_cwd_inside(worktree: Path) -> bool:
+    """Return whether the current working directory lies inside `worktree`."""
+    try:
+        return Path.cwd().resolve().is_relative_to(worktree.resolve())
+    except (OSError, ValueError):
+        return False
 
 
 def _refuse_main_worktree(branches: list[str], graph: Graph) -> None:

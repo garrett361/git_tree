@@ -11,6 +11,7 @@ from git_tree._errors import TreeError
 from git_tree._git import _unset_tree_config, current_branch
 from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
 from git_tree._guards import (
+    _is_cwd_inside,
     _refuse_main_worktree,
     format_destruction_notices,
     inspect_worktree_hazards,
@@ -53,13 +54,7 @@ def arguments(p: argparse.ArgumentParser) -> None:
     arguments=arguments,
 )
 def cmd_remove(args: argparse.Namespace) -> dict:
-    """Tear down a subtree's worktrees and unregister its branches from the tree.
-
-    Removes worktree directories and unsets tree config; it never deletes a branch ref, so no
-    committed work can be lost. Uncommitted work IS at risk (worktrees are force-removed), so by
-    default it refuses if any worktree or submodule is dirty; `--force` overrides that (and
-    destroys the uncommitted work, including inside submodules and git-ignored files).
-    """
+    """Remove a subtree's worktrees and unregister its branches, keeping branch refs."""
     graph = discover()
     warn_graph_diagnostics(graph)
     try:
@@ -70,8 +65,6 @@ def cmd_remove(args: argparse.Namespace) -> dict:
     target = args.branch
     if target is None:
         _require_input("branch to remove", "the branch argument", no_input=args.no_input)
-        # No branch given: pick from removable tree-branches that have a worktree. The
-        # picker doesn't pre-filter dirty ones — the clean gate below still catches them.
         candidates = sorted(
             b
             for b in graph.parent_of
@@ -85,7 +78,6 @@ def cmd_remove(args: argparse.Namespace) -> dict:
             header="Select a tree-branch to remove (its worktree + subtree)",
         )
 
-    # Only non-root tree-branches: this never touches a tree's trunk.
     if target not in graph.parent_of:
         raise TreeError(
             f"Branch '{target}' is not a removable tree-branch; it has no tree-parent "
@@ -93,7 +85,7 @@ def cmd_remove(args: argparse.Namespace) -> dict:
             code=5,
         )
 
-    subtree = [target] + graph.downstream_from(target)  # parents-first
+    subtree = [target] + graph.downstream_from(target)
     _refuse_main_worktree(subtree, graph)
 
     if cur in subtree:
@@ -105,26 +97,19 @@ def cmd_remove(args: argparse.Namespace) -> dict:
 
     force = args.force
 
-    # Refuse if the shell is inside any worktree being removed.
-    try:
-        cwd = Path.cwd().resolve()
-        inside = [
-            b
-            for b in subtree
-            if (info := graph.branches.get(b))
-            and info.worktree
-            and cwd.is_relative_to(info.worktree.resolve())
-        ]
-        if inside:
-            names = ", ".join(f"'{b}'" for b in inside)
-            raise TreeError(
-                f"Your shell is inside a worktree being removed ({names}). "
-                f"cd to a different directory first.",
-                code=4,
-                branches=inside,
-            )
-    except (OSError, ValueError):
-        pass  # cwd resolution failed; proceed
+    inside = [
+        b
+        for b in subtree
+        if (info := graph.branches.get(b)) and info.worktree and _is_cwd_inside(info.worktree)
+    ]
+    if inside:
+        names = ", ".join(f"'{b}'" for b in inside)
+        raise TreeError(
+            f"Your shell is inside a worktree being removed ({names}). "
+            f"cd to a different directory first.",
+            code=4,
+            branches=inside,
+        )
 
     targets = {
         b: inspect_removal_target(wt, b, force=force)
@@ -132,11 +117,6 @@ def cmd_remove(args: argparse.Namespace) -> dict:
         if (wt := graph.worktree_of.get(b))
     }
 
-    # A stopped rebase is usually dirty, so the gate below caught this by accident rather than on
-    # purpose. It stops at a clean point often enough to matter (an --exec failure, git-tree's own
-    # empty-patch stop), and then the worktree holds the only reference to every conflict already
-    # resolved in that rebase: the branch ref hasn't moved, so the work lives on the detached HEAD
-    # and in the worktree's own HEAD reflog, both of which go with the directory.
     mid_rebase = [
         b
         for b in subtree
@@ -154,9 +134,6 @@ def cmd_remove(args: argparse.Namespace) -> dict:
             branches=mid_rebase,
         )
 
-    # Safety gate (all-or-nothing): worktrees are force-removed, so uncommitted work (in the
-    # worktree OR any submodule at any depth) is at risk. Refuse unless --force. Branch refs are
-    # kept, so committed work is never at risk.
     hazards = {b: inspect_worktree_hazards(t.path) for b, t in targets.items()}
     blocked = [b for b, facts in hazards.items() if facts.findings]
     if blocked and not force:
@@ -192,31 +169,29 @@ def cmd_remove(args: argparse.Namespace) -> dict:
     ):
         return {"branches": []}
 
-    # Recheck dirt and rebases across the whole subtree unless --force waived those checks.
     if not force:
-        late = {}
+        post_confirm_refusals = {}
         for b in hazards:
             wt = graph.worktree_of[b]
             facts = inspect_worktree_hazards(wt)
             if facts.findings:
-                late[b] = facts.description
+                post_confirm_refusals[b] = facts.description
             elif _has_active_rebase_safe(wt):
-                late[b] = f"Rebase in progress in {wt}"
-        if late:
+                post_confirm_refusals[b] = f"Rebase in progress in {wt}"
+        if post_confirm_refusals:
             raise TreeError(
                 "Cannot remove after confirmation. Nothing was removed.\n"
-                + "\n".join(f"  '{b}': {reason}" for b, reason in late.items()),
+                + "\n".join(f"  '{b}': {reason}" for b, reason in post_confirm_refusals.items()),
                 code=4,
-                branches=list(late),
+                branches=list(post_confirm_refusals),
             )
 
     if len(subtree) > 1:
         for worktree in targets.values():
             worktree.revalidate()
 
-    # Children-first. `_force_remove_worktree` handles submodule worktrees git refuses to remove
-    # and raises TreeError on genuine failure (so removal stops rather than report false success).
-    for b in reversed(subtree):
+    children_first = reversed(subtree)
+    for b in children_first:
         if b in targets:
             _force_remove_worktree(targets[b])
         _unset_tree_config(b)

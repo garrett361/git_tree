@@ -44,8 +44,6 @@ def cmd_detach(args: argparse.Namespace) -> None:
     if not parent:
         raise TreeError(f"Branch '{branch}' is not in the tree.", code=5)
 
-    # detach is the recovery path for hand-edited cyclic config; discover() prunes cycles and
-    # returns a usable graph, so the normal child lookup and subtree preview work here too.
     graph = discover()
     warn_graph_diagnostics(graph)
     children = graph.children_of.get(branch, [])
@@ -63,12 +61,9 @@ def cmd_detach(args: argparse.Namespace) -> None:
     if not _proceed("Proceed?", yes=args.yes, no_input=args.no_input):
         return
 
-    # A tree's remote is anchored on its root, so `branch` needs one when it becomes a root of
-    # something. Only when it has children: `branch.<name>.remote` is git's own key, not a
-    # git-tree one, so writing it on a branch that is leaving the tree entirely would retarget
-    # plain `git push`. Read the old root before unsetting the config that leads to it.
     if children:
-        _carry_remote_to_root(root_of(graph, branch), branch)
+        old_root = root_of(graph, branch)
+        _carry_remote_to_root(old_root, branch)
     _unset_tree_config(branch)
     print(f"Detached '{branch}' (was child of '{parent}')", file=sys.stderr)
 

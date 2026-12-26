@@ -1,7 +1,4 @@
-"""Importing the command modules runs their @subcommand decorators, which is what populates
-_registry.COMMANDS for _build_parser. These imports exist for that side effect and are
-intentionally unreferenced; _cmd_tree is absent because cmd_tree is the no-subcommand default
-rather than a subcommand, and cli.py imports it directly."""
+"""Import every subcommand module to populate `_registry.COMMANDS`."""
 
 import git_tree._cmd_attach
 import git_tree._cmd_branch

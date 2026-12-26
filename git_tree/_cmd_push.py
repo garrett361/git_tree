@@ -62,15 +62,14 @@ def plan_push(facts: Sequence[PushFacts]) -> list[PushPlanItem]:
     plan: list[PushPlanItem] = []
     for f in facts:
         parent_in_scope = f.parent is not None and f.parent in in_scope
+        is_unpushed_root = not f.has_remote_ref and f.parent is None
         if parent_in_scope and (f.merge_base is None or f.merge_base != f.parent_tip):
             blocked.add(f.branch)
             plan.append(PushPlanItem(f.branch, PushAction.STALE))
         elif f.parent in blocked:
             blocked.add(f.branch)
             plan.append(PushPlanItem(f.branch, PushAction.BLOCKED))
-        elif not f.has_remote_ref and f.parent is None:
-            # Never-pushed root: no remote ref and no parent to count against, so an
-            # "ahead" number is meaningless (merge-base(b, b) is b -> a bogus 0). It's new.
+        elif is_unpushed_root:
             plan.append(PushPlanItem(f.branch, PushAction.NEW))
         else:
             plan.append(PushPlanItem(f.branch, PushAction.PUSH, ahead=f.ahead or 0))
@@ -128,8 +127,6 @@ def arguments(p: argparse.ArgumentParser) -> None:
 def cmd_push(args: argparse.Namespace) -> dict:
     if args.branch is not None:
         branch = args.branch
-        # Naming a branch that doesn't exist would otherwise surface as "not a tree-branch",
-        # which reads as a tree problem rather than the typo it is.
         if not local_branch_exists(branch):
             raise TreeError(f"No such branch: '{branch}'.", code=4)
     else:
@@ -137,9 +134,8 @@ def cmd_push(args: argparse.Namespace) -> dict:
     graph = discover()
     warn_graph_diagnostics(graph)
 
-    # Hard-error (unlike cmd_log's benign exit) so a stray `git tree push` on a plain
-    # branch like `main` can never force-push it to the branch's own `branch.remote`.
-    if branch not in graph.parent_of and branch not in graph.children_of:
+    is_tree_branch = branch in graph.parent_of or branch in graph.children_of
+    if not is_tree_branch:
         raise TreeError(
             f"Branch '{branch}' is not a tree-branch." if args.branch else "Not on a tree-branch.",
             code=5,
@@ -149,7 +145,6 @@ def cmd_push(args: argparse.Namespace) -> dict:
     push_set = [branch] + descendants
     _require_worktrees([b for b in push_set if b in graph.branches], graph)
 
-    # One remote per tree, defined on the root; every branch pushes there.
     root, root_remote = _root_remote(graph, branch)
     if not root_remote:
         remotes = git_lines("remote")
@@ -161,12 +156,6 @@ def cmd_push(args: argparse.Namespace) -> dict:
             code=4,
             remedy=None if args.dry_run else remedy,
         )
-
-    # Note: intentionally do NOT fetch here. `--force-with-lease` (no explicit
-    # expected ref) compares the remote against the remote-tracking ref; fetching
-    # first would advance that ref to a teammate's commit and let the force-push
-    # silently clobber it. The un-fetched ref reflects our last known state and is
-    # exactly what makes the lease reject a clobber.
 
     _require_common_history([(b, p) for b in push_set if (p := graph.parent_of.get(b))])
 
@@ -200,7 +189,7 @@ def cmd_push(args: argparse.Namespace) -> dict:
 
     results: list[tuple[str, str]] = []
     failed: list[str] = []
-    failed_blocked: set[str] = set()
+    blocked_by_failed_push: set[str] = set()
     lease_rejected = False
     for item in plan:
         match item.action:
@@ -209,11 +198,9 @@ def cmd_push(args: argparse.Namespace) -> dict:
             case PushAction.BLOCKED:
                 results.append((item.branch, "skipped (ancestor not pushed)"))
             case PushAction.PUSH | PushAction.NEW:
-                # Skip if an ancestor's push failed. Re-add branch so
-                # the block cascades to its own descendants later in the loop.
-                if graph.parent_of.get(item.branch) in failed_blocked:
+                if graph.parent_of.get(item.branch) in blocked_by_failed_push:
                     results.append((item.branch, "skipped (ancestor not pushed)"))
-                    failed_blocked.add(item.branch)
+                    blocked_by_failed_push.add(item.branch)
                     continue
                 res = git_echo(
                     "push", "--force-with-lease", "-u", root_remote, _branch_ref(item.branch)
@@ -221,10 +208,10 @@ def cmd_push(args: argparse.Namespace) -> dict:
                 if res.returncode == 0:
                     results.append((item.branch, "ok"))
                 else:
-                    failed_blocked.add(item.branch)
+                    blocked_by_failed_push.add(item.branch)
                     failed.append(item.branch)
                     if "stale info" in (res.stderr or ""):
-                        lease_rejected = True  # the lease caught a remote that moved under us
+                        lease_rejected = True
                     results.append((item.branch, "FAILED"))
             case _:
                 assert_never(item.action)

@@ -98,11 +98,10 @@ def cmd_continue(args: argparse.Namespace) -> dict:
     elif args.dry_run:
         return {"branches": descendants}
     if not args.no_descendants:
-        if branch in stopped:
-            graph = discover()  # branch's tip/fork moved; re-read before cascading
+        cascade_graph = discover() if branch in stopped else graph
         results = _propagate_descendants(
             branch,
-            graph,
+            cascade_graph,
             auto_rerere=auto_rerere,
             resume_cmd=resume_cmd,
             resuming=frozenset(stopped),

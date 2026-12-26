@@ -29,9 +29,8 @@ def cmd_log(args: argparse.Namespace) -> None:
         if err.code == 4:
             raise TreeError("Not on a tree-branch.", code=5) from None
         raise
-    # A branch participates in the forest if it has a parent (a tracked child) or has
-    # children (a root). Anything else is a plain git branch git-tree doesn't track.
-    if branch not in graph.parent_of and branch not in graph.children_of:
+    is_tree_branch = branch in graph.parent_of or branch in graph.children_of
+    if not is_tree_branch:
         raise TreeError("Not on a tree-branch.", code=5)
 
     root = root_of(graph, branch)
