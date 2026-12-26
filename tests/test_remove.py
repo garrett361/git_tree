@@ -45,6 +45,28 @@ class TestRemove:
         assert repo.git("worktree", "list", "--porcelain") == worktrees
         assert discover().parent_of["A"] == "main"
 
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+    def test_failed_parent_removal_keeps_deleted_child_detached(self, repo: RepoHelper) -> None:
+        repo.branch("a", parent="main")
+        repo.branch("b", parent="a")
+        parent = repo.worktree("a")
+        child = repo.worktree("b")
+        repo.git("worktree", "lock", str(parent))
+        parent.chmod(0o500)
+        try:
+            with pytest.raises(SystemExit) as exc:
+                main(["remove", "a", "-y", "--force"])
+        finally:
+            parent.chmod(0o700)
+
+        assert exc.value.code == 1
+        assert (parent / "init.txt").exists()
+        assert not child.exists()
+        assert discover().parent_of == {"a": "main"}
+        assert repo.git("config", "branch.a.tree-fork-commit") == repo.head
+        assert not repo.git("config", "branch.b.tree-fork-commit", check=False)
+        assert repo.git("rev-parse", "b") == repo.head
+
     def test_main_worktree_in_subtree_blocks_all_removals(
         self, repo: RepoHelper, monkeypatch
     ) -> None:

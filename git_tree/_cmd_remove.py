@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from git_tree._display import BranchSnapshot, _ahead_behind, format_tree
 from git_tree._errors import TreeError
-from git_tree._git import _unset_tree_config, current_branch
+from git_tree._git import _config_changes, _tree_config_for, current_branch
 from git_tree._graph import _root_remote, discover, warn_graph_diagnostics
 from git_tree._guards import (
     _is_cwd_inside,
@@ -190,11 +191,15 @@ def cmd_remove(args: argparse.Namespace) -> dict:
         for worktree in targets.values():
             worktree.revalidate()
 
-    children_first = reversed(subtree)
-    for b in children_first:
-        if b in targets:
-            _force_remove_worktree(targets[b])
-        _unset_tree_config(b)
+    with ExitStack() as stack:
+        changes = {}
+        for b in reversed(subtree):
+            changes[b] = stack.enter_context(_config_changes())
+            changes[b].set_edge(_tree_config_for(b).name, None, None)
+        for b in reversed(subtree):
+            if b in targets:
+                _force_remove_worktree(targets[b])
+            changes[b].keep()
 
     print(
         f"Detached {len(subtree)} branch(es) from the tree; "

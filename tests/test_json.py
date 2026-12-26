@@ -7,10 +7,12 @@ import sys
 
 import pytest
 
+from git_tree import _engine
+from git_tree._git import _config_changes
 from git_tree._worktree import _has_active_rebase
 from git_tree.cli import main
 
-from .conftest import RepoHelper
+from .conftest import RepoHelper, stopped_rebase
 
 
 class TestSuccessEnvelope:
@@ -871,3 +873,216 @@ class TestExitCodeClassification:
         assert exc.value.code == 4
         env = json.loads(capsys.readouterr().out)
         assert env["error"]["kind"] == "precondition"
+
+
+class TestConfigFailures:
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["detach", "a", "-y"],
+            ["remove", "a", "-y"],
+            ["split-child", "--after", "HEAD~1", "--no-worktree", "--name", "tip", "-y"],
+            ["split-parent", "--after", "HEAD~1", "--no-worktree", "--name", "base"],
+            ["branch", "../wt-tip", "tip"],
+            ["attach", "alt", "a"],
+            ["rebase", "alt", "a", "-y"],
+            ["propagate", "main", "-y"],
+        ],
+        ids=lambda args: args[0],
+    )
+    def test_locked_config(self, repo: RepoHelper, capsys, monkeypatch, args) -> None:
+        monkeypatch.setenv("LC_ALL", "C")
+        repo.branch("a", parent="main")
+        worktree = repo.worktree("a")
+        repo.commit("advance")
+        repo.branch("alt")
+        lock = repo.work / ".git" / "config.lock"
+        lock.write_text("occupied")
+
+        self.assert_unchanged(repo, capsys, args, "could not lock config file")
+
+        assert lock.read_text() == "occupied"
+        assert (repo.work / "advance").read_text() == "advance"
+        assert (worktree / "init.txt").read_text() == "init"
+        for cwd in (repo.work, worktree):
+            assert repo.git("status", "--porcelain", cwd=cwd) == ""
+
+    @pytest.mark.parametrize("local_edge", [True, False])
+    def test_remove_refuses_parent_from_included_config(
+        self, repo: RepoHelper, capsys, local_edge
+    ) -> None:
+        repo.branch("a", parent="main" if local_edge else None)
+        worktree = repo.worktree("a")
+        repo.git("config", "--file", ".git/edges", "branch.a.tree-parent-branch", "main")
+        repo.git("config", "include.path", "edges")
+
+        self.assert_unchanged(repo, capsys, ["remove", "a", "-y"], "branch.a.tree-parent-branch")
+
+        assert repo.git("config", "branch.a.tree-parent-branch") == "main"
+        assert (worktree / "init.txt").read_text() == "init"
+
+    def test_duplicate_fork_undoes_earlier_unsets_before_removal(
+        self, repo: RepoHelper, capsys
+    ) -> None:
+        repo.branch("a", parent="main")
+        repo.git("config", "--add", "branch.a.tree-fork-commit", repo.head)
+        repo.branch("child", parent="a")
+        child = repo.worktree("child")
+
+        self.assert_unchanged(repo, capsys, ["remove", "a", "-y"], "branch.a.tree-fork-commit")
+
+        assert (child / "init.txt").read_text() == "init"
+
+    def test_split_reports_every_blocked_restore_and_keeps_reset_advice(
+        self, repo: RepoHelper, capsys
+    ) -> None:
+        repo.commit("later")
+        tip = repo.head
+        repo.branch("child", parent="main")
+        hook = repo.work / ".git" / "hooks" / "reference-transaction"
+        hook.write_text(
+            '#!/bin/sh\nif test "$1" = committed; then touch .git/config.lock .git/index.lock; fi\n'
+        )
+        hook.chmod(0o755)
+
+        args = ["split-child", "--after", "HEAD~1", "--no-worktree", "--name", "tip"]
+        with pytest.raises(SystemExit) as exc:
+            main([*args, "-y", "--json"])
+
+        assert exc.value.code == 1
+        captured = capsys.readouterr()
+        error = json.loads(captured.out)["error"]
+        assert error["kind"] == "error"
+        assert "To undo both" in error["message"]
+        assert f"reset --hard --no-recurse-submodules {tip}" in error["message"]
+        assert "branch -D tip" in error["message"]
+        assert "git config branch.child.tree-parent-branch main" in captured.err
+        assert "git config --unset branch.tip.tree-parent-branch" in captured.err
+        assert "git config --unset branch.tip.tree-fork-commit" in captured.err
+
+    @pytest.mark.parametrize("interrupt", [False, True])
+    def test_conflict_keeps_new_parent_and_original_fork(
+        self, repo: RepoHelper, capsys, monkeypatch, interrupt
+    ) -> None:
+        fork = repo.head
+        repo.branch("a", parent="main")
+        repo.checkout("a")
+        repo.commit("init.txt", "child")
+        repo.git("checkout", "-b", "alt", "main")
+        repo.commit("init.txt", "target")
+        worktree = repo.worktree("a")
+        args = ["rebase", "alt", "a", "-y", "--json"]
+        conflict_exit = _engine._conflict_exit
+        lock = repo.work / ".git" / "config.lock"
+
+        def stop_at_conflict(*args):
+            if interrupt:
+                raise KeyboardInterrupt
+            with _config_changes() as config:
+                config.set_parent("pending", "main")
+                lock.touch()
+                conflict_exit(*args)
+
+        monkeypatch.setattr(_engine, "_conflict_exit", stop_at_conflict)
+        if interrupt:
+            with pytest.raises(KeyboardInterrupt):
+                main(args)
+        else:
+            with pytest.raises(SystemExit) as exc:
+                main(args)
+            assert exc.value.code == 3
+            captured = capsys.readouterr()
+            error = json.loads(captured.out)["error"]
+            assert error["kind"] == "conflict"
+            assert error["conflicted_files"] == ["init.txt"]
+            assert error["remedy"] == ["git", "tree", "continue", "a"]
+            assert "Conflict while rebasing" in captured.err
+            assert "git config --unset branch.pending.tree-parent-branch" in captured.err
+            lock.unlink()
+            repo.git("config", "--unset", "branch.pending.tree-parent-branch")
+
+        assert _has_active_rebase(worktree)
+        assert repo.git("config", "branch.a.tree-parent-branch") == "alt"
+        assert repo.git("config", "branch.a.tree-fork-commit") == fork
+        (worktree / "init.txt").write_text("resolved")
+        repo.git("add", "init.txt", cwd=worktree)
+        main(["continue", "a", "--json"])
+        assert repo.git("rev-parse", "a^") == repo.head
+        assert repo.git("config", "branch.a.tree-fork-commit") == repo.head
+
+    def test_duplicate_fork_refuses_before_propagating(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("a", parent="main")
+        repo.git("config", "--add", "branch.a.tree-fork-commit", repo.head)
+        repo.worktree("a")
+        repo.commit("advance")
+
+        self.assert_unchanged(
+            repo, capsys, ["propagate", "main", "-y"], "branch.a.tree-fork-commit"
+        )
+
+    def test_lock_after_replay_keeps_new_parent(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("a", parent="main")
+        repo.checkout("a")
+        repo.commit("own")
+        repo.git("checkout", "-b", "alt", "main")
+        repo.commit("target")
+        repo.worktree("a")
+        hook = repo.work / ".git" / "hooks" / "post-rewrite"
+        hook.write_text('#!/bin/sh\ntouch "$(git rev-parse --git-common-dir)/config.lock"\n')
+        hook.chmod(0o755)
+
+        with pytest.raises(SystemExit) as exc:
+            main(["rebase", "alt", "a", "-y", "--json"])
+
+        assert exc.value.code == 1
+        captured = capsys.readouterr()
+        assert f"git config branch.a.tree-fork-commit {repo.head}" in captured.err
+        assert repo.git("rev-parse", "a^") == repo.head
+        assert repo.git("config", "branch.a.tree-parent-branch") == "alt"
+
+    def test_rebase_cannot_start(self, repo: RepoHelper, capsys) -> None:
+        repo.branch("a", parent="main")
+        repo.checkout("a")
+        repo.commit("own")
+        repo.checkout("main")
+        worktree = repo.worktree("a")
+        repo.git("checkout", "-b", "alt")
+        repo.commit("other")
+        lock = worktree / repo.git("rev-parse", "--git-path", "index.lock", cwd=worktree)
+        lock.touch()
+
+        self.assert_unchanged(repo, capsys, ["rebase", "alt", "a", "-y"], "index.lock")
+
+        assert not _has_active_rebase(worktree)
+        assert repo.git("status", "--porcelain", cwd=worktree) == ""
+        assert (worktree / "own").read_text() == "own"
+
+    def test_locked_config_preserves_paused_rebase(
+        self, repo: RepoHelper, capsys, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("LC_ALL", "C")
+        worktree = stopped_rebase(repo, tmp_path)
+        (repo.work / ".git" / "config.lock").touch()
+
+        self.assert_unchanged(repo, capsys, ["continue", "A"], "could not lock config file")
+
+        assert _has_active_rebase(worktree)
+
+    @staticmethod
+    def assert_unchanged(repo: RepoHelper, capsys, args: list[str], diagnostic: str) -> None:
+        before = sorted(repo.git("config", "--local", "--list", "-z").split("\0"))
+        refs = repo.git("show-ref")
+        checkouts = repo.git("worktree", "list", "--porcelain")
+        with pytest.raises(SystemExit) as exc:
+            main([*args, "--json"])
+        assert exc.value.code == 1
+        captured = capsys.readouterr()
+        assert diagnostic in captured.err
+        obj = json.loads(captured.out)
+        assert obj["command"] == args[0] and obj["ok"] is False
+        assert obj["error"]["code"] == 1
+        assert obj["error"]["kind"] == "error"
+        assert obj["error"]["message"] in captured.err
+        assert sorted(repo.git("config", "--local", "--list", "-z").split("\0")) == before
+        assert repo.git("show-ref") == refs
+        assert repo.git("worktree", "list", "--porcelain") == checkouts

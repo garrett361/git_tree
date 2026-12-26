@@ -7,10 +7,8 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _carry_remote_to_root,
-    _set_fork_commit,
-    _set_tree_parent,
-    git,
+    _config_changes,
+    _tree_config_for,
     git_echo_ok,
     git_lines,
 )
@@ -47,17 +45,15 @@ def cmd_split_parent(args: argparse.Namespace) -> None:
     parent_name = prompt_branch_name(args, "New parent branch name: ")
     worktree_path = worktree_choice(args, parent_name)
 
-    if not git_echo_ok("branch", parent_name, target.commit_hash):
-        raise TreeError(f"Could not create branch '{parent_name}' (see output above).")
-
-    _set_tree_parent(target.branch, parent_name)
-    _set_fork_commit(target.branch, target.commit_hash)
-    if target.old_fork is not None:
-        assert target.parent is not None
-        git("config", f"branch.{parent_name}.tree-parent-branch", target.parent)
-        _set_fork_commit(parent_name, target.old_fork)
-    else:
-        _carry_remote_to_root(target.branch, parent_name)
+    with _config_changes() as config:
+        config.set_edge(_tree_config_for(target.branch).name, parent_name, target.commit_hash)
+        if target.old_fork is not None:
+            assert target.parent is not None
+            config.set_edge(parent_name, target.parent, target.old_fork)
+        else:
+            config.carry_remote_to_root(target.branch, parent_name)
+        if not git_echo_ok("branch", parent_name, target.commit_hash):
+            raise TreeError(f"Could not create branch '{parent_name}' (see output above).")
 
     add_split_worktree(worktree_path, parent_name, init_submodules=not args.no_submodule_init)
 

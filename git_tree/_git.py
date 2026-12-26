@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 from git_tree._errors import TreeError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from typing import TextIO
 
 
@@ -213,24 +214,107 @@ def _get_fork_commit(branch: str, parent: str, stored: str | None = None) -> str
     return _merge_base(parent_ref, branch_ref)
 
 
-def _set_fork_commit(branch: str, commit: str) -> None:
-    git("config", f"branch.{_tree_config_for(branch).name}.tree-fork-commit", commit)
-
-
 def _get_tree_parent(branch: str) -> str:
     """Tree parent branch, or "" if unset."""
     return _tree_config_for(branch).parent
 
 
-def _set_tree_parent(branch: str, parent: str) -> None:
-    git("config", f"branch.{_tree_config_for(branch).name}.tree-parent-branch", parent)
+def _config_value(key: str, *, local_only: bool = False) -> str | None:
+    scope = ("--local", "--no-includes") if local_only else ()
+    result = _run("git", "config", *scope, "--get", key, check=False)
+    if result.returncode == 1:
+        return None
+    result.check_returncode()
+    return result.stdout.removesuffix("\n")
 
 
-def _unset_tree_config(branch: str) -> None:
-    """Remove all tree config for a branch: parent edge and fork commit."""
-    branch = _tree_config_for(branch).name
-    for key in ("tree-parent-branch", "tree-fork-commit"):
-        git("config", "--unset", f"branch.{branch}.{key}", check=False)
+def _write_config(key: str, value: str | None) -> None:
+    if value is not None:
+        git("config", key, value)
+        return
+    result = _run("git", "config", "--unset", key, check=False)
+    if result.returncode == 5 and _config_value(key, local_only=True) is None:
+        return
+    result.check_returncode()
+
+
+def _restore_config(key: str, value: str | None) -> None:
+    try:
+        _write_config(key, value)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        detail = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+        if detail:
+            print(detail.rstrip(), file=sys.stderr)
+        args = ["--unset", key] if value is None else [key, value]
+        command = shlex.join(["git", "config", *args])
+        print(f"Warning: could not restore '{key}'. To restore it, run: {command}", file=sys.stderr)
+
+
+@dataclass
+class _ConfigChanges:
+    _undo: ExitStack
+    _remote_notice: str | None = None
+
+    def keep(self) -> None:
+        self._undo.pop_all()
+        if self._remote_notice:
+            print(self._remote_notice, file=sys.stderr)
+
+    def _set(self, key: str, value: str | None) -> None:
+        old = _config_value(key, local_only=True)
+        _write_config(key, value)
+        if old != value:
+            self._undo.callback(_restore_config, key, old)
+        if _config_value(key) != value:
+            raise TreeError(f"Another Git config source overrides the local change to '{key}'.")
+
+    def set_parent(self, name: str, parent: str | None) -> None:
+        self._set(f"branch.{name}.tree-parent-branch", parent)
+
+    def set_fork(self, name: str, fork: str | None) -> None:
+        self._set(f"branch.{name}.tree-fork-commit", fork)
+
+    def set_edge(self, name: str, parent: str | None, fork: str | None) -> None:
+        self.set_parent(name, parent)
+        self.set_fork(name, fork)
+
+    def carry_remote_to_root(self, old_root: str, new_root: str) -> None:
+        """Copy the old root's remote anchor onto the new root when it has none."""
+        if old_root == new_root:
+            return
+        old_remote = _branch_remote(old_root)
+        if not old_remote or _branch_remote(new_root):
+            return
+        self._set(f"branch.{new_root}.remote", old_remote)
+        self._remote_notice = f"Carried tree remote '{old_remote}' to new root '{new_root}'."
+
+
+@contextmanager
+def _config_changes() -> Iterator[_ConfigChanges]:
+    """Restore completed local config writes if a later write or dependent operation fails."""
+    with ExitStack() as undo:
+        config = _ConfigChanges(undo)
+        yield config
+        config.keep()
+
+
+@contextmanager
+def _update_fork_on_success(branch: str, commit: str) -> Iterator[None]:
+    """Exercise Git's config lock without matching any fork value, then record completed replay."""
+    name = _tree_config_for(branch).name
+    key = f"branch.{name}.tree-fork-commit"
+    values = _run("git", "config", "--local", "--no-includes", "-z", "--get-all", key, check=False)
+    if values.returncode != 1:
+        values.check_returncode()
+    if values.stdout.count("\0") > 1:
+        raise TreeError(f"Cannot update '{key}' because it has multiple values.")
+    never_matches = "^$."
+    probe = _run("git", "config", "--unset", key, never_matches, check=False)
+    if probe.returncode != 5:
+        probe.check_returncode()
+    yield
+    with _config_changes() as config:
+        config.set_fork(name, commit)
 
 
 def _would_cycle(branch: str, new_parent: str) -> bool:
@@ -258,8 +342,8 @@ def _register_child(
     is_ancestor = git_ok("merge-base", "--is-ancestor", parent_ref, child_ref)
     if warn_if_not_descendant and not is_ancestor and base != git("rev-parse", parent_ref):
         print(f"Warning: '{child}' does not appear to descend from '{parent}'.", file=sys.stderr)
-    _set_tree_parent(child, parent)
-    _set_fork_commit(child, base)
+    with _config_changes() as config:
+        config.set_edge(_tree_config_for(child).name, parent, base)
 
 
 def current_branch() -> str:
@@ -290,21 +374,6 @@ def _branch_remote(branch: str) -> str:
     if any(bc.get("tree-parent-branch") == alias for bc in _all_branch_config().values()):
         return legacy
     return ""
-
-
-def _set_branch_remote(branch: str, remote: str) -> None:
-    git("config", f"branch.{branch}.remote", remote)
-
-
-def _carry_remote_to_root(old_root: str, new_root: str) -> None:
-    """Copy `old_root`'s remote anchor onto `new_root` when `new_root` has none."""
-    if old_root == new_root:
-        return
-    old_remote = _branch_remote(old_root)
-    if not old_remote or _branch_remote(new_root):
-        return
-    _set_branch_remote(new_root, old_remote)
-    print(f"Carried tree remote '{old_remote}' to new root '{new_root}'.", file=sys.stderr)
 
 
 def _all_branch_config() -> dict[str, dict[str, str]]:

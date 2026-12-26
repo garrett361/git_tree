@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING
 
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _register_child,
-    _set_tree_parent,
+    _config_changes,
     _tree_config,
     current_branch,
     git,
@@ -105,7 +104,7 @@ def cmd_split_child(args: argparse.Namespace) -> None:
     _require_rewind_ready(top, target, optional_locks=not args.dry_run)
 
     old_head = target.head
-    children = [b for b, config in _tree_config().items() if config.parent == target.branch]
+    children = {b: edge.name for b, edge in _tree_config().items() if edge.parent == target.branch}
 
     upstream = git("rev-parse", "--verify", "--quiet", "@{upstream}", check=False)
     if upstream and not git_ok("merge-base", "--is-ancestor", upstream, target.commit_hash):
@@ -151,21 +150,21 @@ def cmd_split_child(args: argparse.Namespace) -> None:
 
     _require_rewind_ready(top, target)
 
-    if not git_echo_ok("branch", new_name, old_head):
-        raise TreeError(f"Could not create branch '{new_name}' (see output above).")
-    if not git_echo_ok("reset", "--hard", target.commit_hash):
-        prefix = shlex.join(["git", "-C", str(top)])
-        raise TreeError(
-            f"Failed to rewind '{target.branch}' to {target.commit_hash} (see output above). "
-            f"'{new_name}' was created at the old tip, and the reset may have partially applied. "
-            f"To undo both:\n"
-            f"  {prefix} reset --hard --no-recurse-submodules {shlex.quote(old_head)}\n"
-            f"  {prefix} branch -D {shlex.quote(new_name)}"
-        )
-
-    _register_child(new_name, target.branch, fork=target.commit_hash)
-    for c in children:
-        _set_tree_parent(c, new_name)
+    with _config_changes() as config:
+        config.set_edge(new_name, target.branch, target.commit_hash)
+        for name in children.values():
+            config.set_parent(name, new_name)
+        if not git_echo_ok("branch", new_name, old_head):
+            raise TreeError(f"Could not create branch '{new_name}' (see output above).")
+        if not git_echo_ok("reset", "--hard", target.commit_hash):
+            prefix = shlex.join(["git", "-C", str(top)])
+            raise TreeError(
+                f"Failed to rewind '{target.branch}' to {target.commit_hash} (see output above). "
+                f"'{new_name}' was created at the old tip. The reset may have partially applied. "
+                f"To undo both:\n"
+                f"  {prefix} reset --hard --no-recurse-submodules {shlex.quote(old_head)}\n"
+                f"  {prefix} branch -D {shlex.quote(new_name)}"
+            )
 
     add_split_worktree(worktree_path, new_name, init_submodules=not args.no_submodule_init)
 

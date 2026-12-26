@@ -642,6 +642,8 @@ class TestRebaseResumeViaContinue:
         with pytest.raises(ConflictError) as exc:
             cmd_rebase(cli_args(target="T", yes=True))
         assert _has_active_rebase(wt_B)
+        assert repo.git("config", "branch.B.tree-parent-branch") == "T"
+        assert repo.git("config", "branch.B.tree-fork-commit") == repo.git("rev-parse", "R")
         assert exc.value.remedy == ["git", "tree", "continue", "B"]
 
         (wt_B / "shared.txt").write_text("resolved")

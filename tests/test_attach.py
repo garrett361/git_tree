@@ -494,6 +494,14 @@ class TestDetach:
             check=False,
         )
 
+    def test_missing_fork_is_already_unset(self, repo: RepoHelper) -> None:
+        repo.branch("feature")
+        repo.git("config", "branch.feature.tree-parent-branch", "main")
+
+        cmd_detach(cli_args(branch="feature", yes=True))
+
+        assert self._branch_config(repo, "feature").returncode == 1
+
     def test_removes_tree_parent(self, repo: RepoHelper, monkeypatch) -> None:
         repo.branch("feature", parent="main")
         repo.checkout("feature")

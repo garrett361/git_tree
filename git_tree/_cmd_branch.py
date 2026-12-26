@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 from git_tree._errors import TreeError
 from git_tree._git import (
     _branch_ref,
+    _config_changes,
     _merge_base,
-    _set_fork_commit,
     current_branch,
     git,
     git_echo_ok,
@@ -97,10 +97,10 @@ def cmd_branch(args: argparse.Namespace) -> None:
         raise TreeError(_existing_branch_message(name, parent, path, graph), code=4)
     _require_worktrees([parent], graph)
 
-    if not git_echo_ok("worktree", "add", path, "-b", name, _branch_ref(parent)):
-        raise TreeError(f"Failed to create worktree at {path}.")
-    git("config", f"branch.{name}.tree-parent-branch", parent)
-    _set_fork_commit(name, git("rev-parse", _branch_ref(parent)))
+    with _config_changes() as config:
+        config.set_edge(name, parent, git("rev-parse", _branch_ref(parent)))
+        if not git_echo_ok("worktree", "add", path, "-b", name, _branch_ref(parent)):
+            raise TreeError(f"Failed to create worktree at {path}.")
     if not args.no_submodule_init:
         _init_submodules_or_warn(path)
     print(f"Created branch '{name}' at {path} (parent: '{parent}')", file=sys.stderr)

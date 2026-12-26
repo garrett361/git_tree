@@ -12,7 +12,7 @@ from git_tree._errors import ConflictError, ErrorKind, TreeError
 from git_tree._git import (
     _branch_ref,
     _get_fork_commit,
-    _set_fork_commit,
+    _update_fork_on_success,
     current_branch,
     git,
     git_echo,
@@ -227,13 +227,12 @@ def _rebase_branch(
     auto_rerere: bool,
     resume_cmd: list[str],
 ) -> RebaseResult:
-    """Stash dirty changes, rebase `branch` onto `onto`, record its new fork, and pop the stash."""
+    """Stash dirty changes, rebase the branch, record its new fork, and pop the stash."""
     cwd = info.worktree
     assert cwd is not None
-    stash = _stash_push_if_created(cwd) if _worktree_status(cwd).dirty else None
-    note = _rebase_onto(branch, onto, fork_point, cwd, auto_rerere, stash, resume_cmd)
-    new_fork = git("rev-parse", _branch_ref(onto))
-    _set_fork_commit(branch, new_fork)
+    with _update_fork_on_success(branch, git("rev-parse", _branch_ref(onto))):
+        stash = _stash_push_if_created(cwd) if _worktree_status(cwd).dirty else None
+        note = _rebase_onto(branch, onto, fork_point, cwd, auto_rerere, stash, resume_cmd)
     unpopped_stash = stash if stash and not git_echo_ok("stash", "pop", cwd=cwd) else None
     return RebaseResult(note, unpopped_stash)
 
@@ -277,10 +276,10 @@ def _resume_branch(
     cwd = info.worktree
     assert cwd is not None
     rr = _rerere_args(auto_rerere)
-    git_echo(*rr, "rebase", "--continue", cwd=cwd, env={"GIT_EDITOR": "true"})
-    if _has_active_rebase(cwd):
-        _drive_conflicted_rebase(branch, parent, cwd, None, auto_rerere, resume_cmd, rr)
-    _set_fork_commit(branch, actual_onto)
+    with _update_fork_on_success(branch, actual_onto):
+        git_echo(*rr, "rebase", "--continue", cwd=cwd, env={"GIT_EDITOR": "true"})
+        if _has_active_rebase(cwd):
+            _drive_conflicted_rebase(branch, parent, cwd, None, auto_rerere, resume_cmd, rr)
     onto_live = _rebase_branch(
         branch, parent, actual_onto, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd
     )

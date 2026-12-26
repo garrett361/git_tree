@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING
 from git_tree._display import format_tree
 from git_tree._errors import TreeError
 from git_tree._git import (
-    _carry_remote_to_root,
-    _get_tree_parent,
-    _unset_tree_config,
+    _config_changes,
+    _tree_config_for,
     current_branch,
 )
 from git_tree._graph import discover, root_of, roots, warn_graph_diagnostics
@@ -40,7 +39,8 @@ def arguments(p: argparse.ArgumentParser) -> None:
 )
 def cmd_detach(args: argparse.Namespace) -> None:
     branch = args.branch or current_branch()
-    parent = _get_tree_parent(branch)
+    edge = _tree_config_for(branch)
+    parent = edge.parent
     if not parent:
         raise TreeError(f"Branch '{branch}' is not in the tree.", code=5)
 
@@ -61,10 +61,10 @@ def cmd_detach(args: argparse.Namespace) -> None:
     if not _proceed("Proceed?", yes=args.yes, no_input=args.no_input):
         return
 
-    if children:
-        old_root = root_of(graph, branch)
-        _carry_remote_to_root(old_root, branch)
-    _unset_tree_config(branch)
+    with _config_changes() as config:
+        if children:
+            config.carry_remote_to_root(root_of(graph, branch), branch)
+        config.set_edge(edge.name, None, None)
     print(f"Detached '{branch}' (was child of '{parent}')", file=sys.stderr)
 
     if children:

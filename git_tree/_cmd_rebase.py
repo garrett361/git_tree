@@ -18,10 +18,10 @@ from git_tree._engine import (
 from git_tree._errors import TreeError
 from git_tree._git import (
     _branch_ref,
-    _carry_remote_to_root,
+    _config_changes,
     _get_fork_commit,
     _get_tree_parent,
-    _set_tree_parent,
+    _tree_config_for,
     _would_cycle,
     git,
     local_branch_exists,
@@ -80,8 +80,9 @@ def arguments(p: argparse.ArgumentParser) -> None:
     "rebase",
     "Rebase a branch + descendants onto new base",
     description="Reparent a branch onto a local target branch, replay its own commits there, "
-    "and cascade to descendants. Reparenting is recorded before rebasing so a conflict resumes "
-    "via `git tree continue <branch>`. Under --json, returns {branches} (affected branches, "
+    "and cascade to descendants. If Git cannot start, the original parent is restored. "
+    "A conflict keeps the new parent for `git tree continue <branch>`. "
+    "Under --json, returns {branches} (affected branches, "
     "parents first) in both real and --dry-run runs.",
     arguments=arguments,
 )
@@ -225,11 +226,21 @@ def cmd_rebase(args: argparse.Namespace) -> dict:
 
     old_root = root_of(graph, branch)
     new_root = root_of(graph, target)
-    _set_tree_parent(branch, target)
-    _carry_remote_to_root(old_root, new_root)
-    r = _rebase_branch(
-        branch, target, fork_point, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd
-    )
+    before = git("rev-parse", "HEAD", cwd=info.worktree)
+    with _config_changes() as config:
+        config.set_parent(_tree_config_for(branch).name, target)
+        config.carry_remote_to_root(old_root, new_root)
+        try:
+            r = _rebase_branch(
+                branch, target, fork_point, info, auto_rerere=auto_rerere, resume_cmd=resume_cmd
+            )
+        except BaseException:
+            if (
+                _has_active_rebase(info.worktree)
+                or git("rev-parse", "HEAD", cwd=info.worktree) != before
+            ):
+                config.keep()
+            raise
     if r.unpopped_stash:
         print(
             f"Warning: could not pop worktree stash; your changes are still in it. Restore them "

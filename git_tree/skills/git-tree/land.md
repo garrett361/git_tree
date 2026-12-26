@@ -36,7 +36,7 @@ git tree --json rebase <parent> <child> -y
 
 The target must be a local branch name (a tag, remote-tracking ref, or raw commit alone cannot serve as a target). Order among direct children does not matter, and each child's subtree is independent. Rebase every direct child.
 
-On exit 3 (`error.kind` equal to `conflict`), resolve conflicts with the user and resume with `git tree continue <child>` (see `continue.md`).
+If Git could not start the rebase, check stderr for any failed config restores before retrying. If a rebase was interrupted, check `rebase_in_progress` in `git tree --json` before retrying or resuming. On exit 3 (`error.kind` equal to `conflict`), resolve conflicts with the user and resume with `git tree continue <child>` (see `continue.md`).
 
 ## 4. Drop the merged branch
 
